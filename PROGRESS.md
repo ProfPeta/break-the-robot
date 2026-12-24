@@ -16,3 +16,8 @@
 - Homebrew is broken on macOS 26.6 (not touched, see DECISIONS.md).
 - Viewer draws collision capsules only (placeholder look); real look is Phase 5.
 - A dev server (vite, port 5173) may be running in the background (pid in `.tools/vite.pid`); stop it when done.
+
+## Before publishing (Phase 9 notes)
+- Git author/committer email in local history is private. Rewrite history with a neutral or GitHub noreply address and set the repo-local `user.email` before the first push (nothing is pushed yet).
+- Pages: set Settings > Pages > Source = GitHub Actions once; run the manual workflow.
+- Add a favicon (`<link rel="icon">`).
