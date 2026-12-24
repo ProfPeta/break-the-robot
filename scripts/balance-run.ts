@@ -11,11 +11,12 @@ import { createSim } from '../tests/helpers/assets';
 import { ITEMS, cost, randomUse, robotPose, trial } from './balance-lib';
 import type { Sim } from '../src/sim/sim';
 
-const NR = Number(process.env.RANDOM ?? 500);
-const NG = Number(process.env.GREEDY ?? 150);
+const NR = Number(process.env.N_RANDOM ?? 500);
+const NG = Number(process.env.N_GREEDY ?? 150);
 const M = Number(process.env.M ?? 4); // greedy: candidate uses tried per item at each decision
 const sim = await createSim();
-const rng = new Rng(2024);
+const S0 = Number(process.env.SEED0 ?? 0);
+const rng = new Rng(2024 + S0);
 
 interface Result { policy: string; seed: number; fell: boolean; score: number; items: string[]; last: string | null; seconds: number }
 
@@ -58,14 +59,14 @@ async function greedyChoice(s: Sim): Promise<NewIntervention> {
 const results: Result[] = [];
 const t0 = performance.now();
 for (let i = 0; i < NR; i++) {
-  results.push(await play('random', 1000 + i));
+  results.push(await play('random', 1000 + S0 + i));
   if (i % 100 === 99) console.log(`random ${i + 1}/${NR}  ${((performance.now() - t0) / 1000).toFixed(0)} s`);
 }
 for (let i = 0; i < NG; i++) {
-  results.push(await play('greedy', 5000 + i));
+  results.push(await play('greedy', 5000 + S0 + i));
   if (i % 10 === 9) console.log(`greedy ${i + 1}/${NG}  ${((performance.now() - t0) / 1000).toFixed(0)} s`);
 }
-writeFileSync('.tools/balance-run.json', JSON.stringify(results));
+writeFileSync(process.env.OUT ?? '.tools/balance-run.json', JSON.stringify(results));
 
 const mean = (a: number[]) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : NaN);
 const median = (a: number[]) => { const b = [...a].sort((x, y) => x - y); return b.length ? b[Math.floor(b.length / 2)]! : NaN; };

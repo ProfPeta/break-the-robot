@@ -49,7 +49,7 @@ report('with the costs currently in config.ts');
 
 // iterate: raise the cost of items that win too often, lower it for items that never do
 const targetShare = 1 / items.length;
-for (let it = 0; it < 200; it++) {
+for (let it = 0; it < (process.env.NOTUNE ? 0 : 200); it++) {
   const { cheapest, solvable } = shares();
   let moved = false;
   for (const i of fixed) {

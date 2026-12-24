@@ -55,3 +55,23 @@
 - **Test hook** `window.btr` exists only with `?hook`.
 - **Floor** is a repeating canvas texture (1 m grid, 0.25 m minor lines) that follows the robot in whole-metre steps.
 - **Screenshots:** Playwright's bundled headless Chromium paints a stale white copy of the HUD in WebGL screenshots (a screenshot artifact: no DOM element there, absent in Firefox, WebKit and real Chrome). Visual checks use `channel: 'chrome'`.
+
+## Phase 3
+
+- **Item pool, no recompiling:** the model contains 3 slots per item type (21 bodies). Free bodies are parked 50 m up with `gravcomp=1` so they stay still and touch nothing; launching writes `qpos`/`qvel` and sets `body_gravcomp=0`. Banana and ice are mocap bodies, moved by writing `mocap_pos/quat`. `reset()` re-parks everything. The robot with the parked pool matches the old trace to 1.8e-7 after 500 steps (not bit-exact, negligible); fixtures were regenerated.
+- **Friction priority:** all item geoms have `priority=2`, above the foot (1) and floor (0), so their own friction and `solref` are used. Banana friction had to be lowered to 0.002 (0.03 was walked over in 1 of 240 placements).
+- **Item masses are larger than life** (ball 2 kg, cake 6 kg, fish 4 kg, pan 3.5 kg, vacuum 9 kg): real masses cannot topple a 33 kg robot that survives 50-100 N·s pushes. Bounce comes from `solref` (ball about 0.38 restitution ratio, pan small, cake and fish none), measured in drop tests.
+- **Wind** is a horizontal force over 1 s (trapezoid, peak 110 N) spread over torso (60%), pelvis, elbows, knees. **Vacuum** is a body driven by a capped velocity-tracking force. Both are applied by the sim (`xfrc_applied`), not by the game.
+- **Costs and tuning** are in `BALANCE.md` with the measurements. Costs are fixed per item; a push costs its real impulse.
+- **No `Math.hypot` anywhere in the sim or in scoring:** its last bits differ between Chromium, Firefox and WebKit (found by the 50-round replay test: 7 and 10 rounds diverged). Plain `Math.sqrt` is exact IEEE.
+- `Sim.snapshot()/restore()` exist for the balance tools' lookahead.
+- Thrown items: the UI computes start position, velocity and spin from the target point and the drag direction (`game/items.ts`) and the numbers (3 decimals) go into the record, so a replay needs no camera.
+
+## Phase 4
+
+- **Record format** (`game/record.ts`): version, seed, inputs with ticks, result, fall tick, score, final hash. A replay runs the same `Round` class headlessly and compares everything.
+- **Challenge link** (`game/challenge.ts`): `#c=<base64url>` in the URL fragment (never sent to a server), compact binary, 16-bit checksum, 74 to 126 characters. Every number is integer thousandths; the `items.ts` builders already produce exactly that grid, so live rounds round-trip exactly. The decoder validates everything and never throws (1000 random byte strings, 578 single-character mutations, truncations, bit flips). A friend opening a link plays the same seed and sees the score to beat, found by replaying the challenger's inputs on load.
+- **Cross-browser determinism:** the 50 recorded rounds (all nine item kinds, 20 falls and 30 survived rounds) replay to the same final hash in Chromium, Firefox and WebKit. The pose-keyframe fallback was not needed.
+- **Slow-motion replay:** the live round stores the body poses of every control step (about 3 KB each); after a fall the last 3 s loop at 0.25x behind the result panel. No re-simulation, so it is exact and costs nothing.
+- **Music** (`MUSIC.md`): three pieces entered by hand as note data (Beethoven Ode to Joy and Für Elise, Mozart Ah! vous dirai-je, Maman), own synthesized instruments, no recordings. Wagner was left out: the author could not reproduce the tunes note for note. The transcriptions were written from memory and should be proof-read by a musician.
+- **Sound effects** are synthesized from MuJoCo contacts (`audio/contacts.ts`, `audio/sfx.ts`); the binding's `mj_contactForce` returns zeros, so normal force is rebuilt from `efc_force`. They have been checked numerically (RMS, peak, clicks), not listened to.

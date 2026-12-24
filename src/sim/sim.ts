@@ -277,7 +277,7 @@ export class Sim {
     obs[o++] = -xmat[r + 8]!;
     const cmd = config.sim.command;
     for (let i = 0; i < 3; i++) obs[o++] = cmd[i]!;
-    const standing = Math.hypot(cmd[0], cmd[1], cmd[2]) < 0.1;
+    const standing = Math.sqrt(cmd[0] * cmd[0] + cmd[1] * cmd[1] + cmd[2] * cmd[2]) < 0.1;
     const ph = PHASE_TABLE[this.tickCount % STEPS_PER_PERIOD]!;
     obs[o++] = standing ? 0 : ph[0];
     obs[o++] = standing ? 0 : ph[1];
@@ -332,7 +332,7 @@ export class Sim {
         const m = model.body_mass[v.body]!;
         const ax = ((v.vdes[0] - data.qvel[v.vadr]!) * m) / 0.15;
         const ay = ((v.vdes[1] - data.qvel[v.vadr + 1]!) * m) / 0.15;
-        const n = Math.hypot(ax, ay);
+        const n = Math.sqrt(ax * ax + ay * ay); // not Math.hypot: its last bits differ between browser engines
         const k = n > 100 ? 100 / n : 1;
         f[v.body * 6] += ax * k;
         f[v.body * 6 + 1] += ay * k;

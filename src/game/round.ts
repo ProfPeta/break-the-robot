@@ -14,7 +14,7 @@ export type NewIntervention = Distribute<Intervention>;
 
 /** What an intervention adds to the score, in N·s: a push costs its real impulse, an item a fixed price from the config. */
 export function costOf(i: SimInput): number {
-  if (i.kind === 'push') return (Math.hypot(...i.force) * i.ticks) / config.sim.policyHz;
+  if (i.kind === 'push') return (Math.sqrt(i.force[0] * i.force[0] + i.force[1] * i.force[1] + i.force[2] * i.force[2]) * i.ticks) / config.sim.policyHz;
   if (i.kind === 'wind') return config.items.wind.cost;
   if (i.kind === 'place') return config.items[i.item].cost;
   if (i.kind === 'vacuum') return config.items.vacuum.cost;

@@ -52,13 +52,13 @@ export const config = {
    * The numbers are tuned in Phase 3 and documented in BALANCE.md.
    */
   items: {
-    wind: { cost: 20, peakForce: 90, ticks: 50 },
-    banana: { cost: 10 },
-    ice: { cost: 10 },
-    vacuum: { cost: 12, speed: 0.9, ticks: 400 },
-    ball: { cost: 8, speed: 11 },
-    cake: { cost: 14, speed: 8 },
-    fish: { cost: 12, speed: 9 },
-    pan: { cost: 16, speed: 10 },
+    wind: { cost: 20, peakForce: 110, ticks: 50 },
+    banana: { cost: 24 },
+    ice: { cost: 20 },
+    vacuum: { cost: 14, speed: 2.5, ticks: 400 },
+    ball: { cost: 16, speed: 11 },
+    cake: { cost: 18, speed: 8 },
+    fish: { cost: 16, speed: 9 },
+    pan: { cost: 14, speed: 10 },
   },
 } as const;

@@ -6,12 +6,13 @@
 
 - Phase 2: playable core. Drag-to-aim push (mouse and touch via pointer events), fall detection, impulse score, HUD, result panel, restart without reload (20-33 ms). Playwright plays a full round in Chromium, Firefox and WebKit.
 
+- Phase 3: nine interventions, item bar and gestures, balance measured (1500 random rounds, 240 greedy rounds), `BALANCE.md`.
+- Phase 4 (logic + most UI): records, replay hashes identical in Chromium/Firefox/WebKit (50 rounds), challenge links with validation, slow-motion replay, result lines (88 templates), sound effects, music. Missing: Save video button (in progress).
+
 ## Next
-- Phase 3: items (wind, banana, ice, vacuum, ball, cake, fish, pan), 500+ headless balance rounds, `BALANCE.md`.
+- Phase 4: Save video. Phase 5: look (real robot meshes), mobile polish, performance, accessibility.
 
 ## Known problems
 - Homebrew is broken on macOS 26.6 (not touched, see DECISIONS.md).
 - Viewer draws collision capsules only (placeholder look); real look is Phase 5.
-- Result text is a two-line placeholder; the 40+ protocol lines are Phase 5.
-- The `Challenge a friend` and `Save video` buttons do not exist yet (Phase 4).
 - A dev server (vite, port 5173) may be running in the background (pid in `.tools/vite.pid`); stop it when done.

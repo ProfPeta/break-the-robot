@@ -53,7 +53,7 @@ ITEMS = {
                     dict(type="box", pos="-0.31 0 0", size="0.05 0.08 0.008", mass="0.2", friction="0.05 0.002 0.0001", solref="0.02 1.2", rgba="0.4 0.55 0.7 1")]),
     "pan": (True, [dict(type="cylinder", size="0.15 0.015", mass="2.8", friction="0.9 0.01 0.001", solref="0.02 0.45", rgba="0.15 0.15 0.15 1"),
                    dict(type="capsule", fromto="0.15 0 0 0.45 0 0", size="0.015", mass="0.7", friction="0.9 0.01 0.001", solref="0.02 0.45", rgba="0.1 0.1 0.1 1")]),
-    "vacuum": (True, [dict(type="cylinder", pos="0 0 0.045", size="0.18 0.045", mass="6.0", friction="0.35 0.01 0.001", solref="0.02 1.0", rgba="0.25 0.25 0.3 1")]),
+    "vacuum": (True, [dict(type="cylinder", pos="0 0 0.045", size="0.18 0.045", mass="9.0", friction="0.35 0.01 0.001", solref="0.02 1.0", rgba="0.25 0.25 0.3 1")]),
     "banana": (False, [dict(type="ellipsoid", pos="0 0 0.008", size="0.20 0.09 0.008", friction="0.002 0.001 0.0001", rgba="1 0.85 0.1 1")]),
     "ice": (False, [dict(type="box", pos="0 0 0.002", size="0.35 0.28 0.002", friction="0.12 0.001 0.0001", rgba="0.75 0.9 1 1")]),
 }

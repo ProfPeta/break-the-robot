@@ -14,6 +14,11 @@
       <div class="row"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small>/ 20 s</small></span></div>
       <div class="row"><span class="k">Actions</span><span class="v" id="pips"></span></div>
     </div>
+    <div id="challenge" hidden role="status"></div>
+    <div id="sound" role="group" aria-label="Sound">
+      <button id="music-mode" type="button" aria-label="Music: classical. Switch to laboratory ambience.">Music: Classical</button>
+      <button id="mute" type="button" aria-pressed="false" aria-label="Mute all sound">Sound on</button>
+    </div>
     <div id="dock">
       <div id="hint" aria-live="polite" hidden>Drag from the robot to push it</div>
       <div id="items" role="group" aria-label="Choose an intervention. Keys 1 to 9."></div>
@@ -24,7 +29,13 @@
         <p class="line" id="r-line"></p>
         <p class="score"><b id="r-score">0.0</b><span>N·s used. Lower is better.</span></p>
       </div>
-      <div class="actions"><button id="again" type="button">Again</button></div>
+      <div class="actions">
+        <button id="again" type="button">Again</button>
+        <button id="challenge-btn" type="button" class="secondary">Challenge a friend</button>
+        <button id="video-btn" type="button" class="secondary" hidden>Save video</button>
+      </div>
+      <p id="share-status" role="status"></p>
+      <input id="share-link" type="text" readonly hidden aria-label="Challenge link" />
     </div>
     <div id="loading" style="position:fixed;inset:0;display:grid;place-items:center;font:700 14px ui-monospace,Menlo,monospace;letter-spacing:.1em;background:#fff">LOADING SIMULATION</div>
     <script type="module" src="/src/main.ts"></script>

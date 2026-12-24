@@ -81,3 +81,22 @@ svg.aim.weak { opacity: .4; }
 /* a phone or tablet has no number keys */
 @media (hover: none) { #items .key { display: none; } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+#r-line span { display: block; }
+
+#sound { position: fixed; right: max(16px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 6px; z-index: 5; }
+#sound button { min-height: 44px; padding: 0 12px; background: var(--paper); color: var(--black); border: 2px solid var(--black); font: 700 12px ui-monospace, Menlo, monospace; letter-spacing: .06em; text-transform: uppercase; cursor: pointer; }
+#sound button:hover { background: var(--black); color: var(--paper); }
+#sound button[aria-pressed="true"] { background: var(--yellow); }
+#sound button:focus-visible { outline: 3px solid var(--black); outline-offset: 2px; }
+@media (max-width: 760px) { #sound { flex-direction: column; } #sound button { min-height: 44px; font-size: 11px; } }
+
+#result .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#result .actions button.secondary { background: var(--paper); color: var(--black); border: 2px solid var(--black); }
+#result .actions button.secondary:hover { background: var(--black); color: var(--paper); }
+#share-status { margin: 8px 14px 0; min-height: 1.3em; font-size: 12px; color: var(--grey); }
+#share-link { margin: 6px 14px 12px; width: calc(100% - 28px); box-sizing: border-box; font: 12px ui-monospace, Menlo, monospace; padding: 6px; border: 2px solid var(--black); }
+#challenge { position: fixed; left: 50%; transform: translateX(-50%); top: max(14px, env(safe-area-inset-top)); background: var(--yellow); color: var(--black); border: 2px solid var(--black); padding: 8px 14px; font-weight: 700; font-size: 13px; letter-spacing: .04em; max-width: min(520px, calc(100vw - 460px)); z-index: 4; text-align: center; }
+@media (max-width: 760px) { #challenge { top: auto; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px); max-width: calc(100vw - 32px); } }
+#share-status:empty { display: none; }
+#share-status { min-height: 0; }

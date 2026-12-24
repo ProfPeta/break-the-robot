@@ -2,7 +2,17 @@ import './ui/style.css';
 import { config } from './config';
 import { Aim } from './game/aim';
 import { ITEM_GESTURE, ITEM_LABEL, ITEM_ORDER, type ItemId } from './game/items';
-import { Round } from './game/round';
+import { Round, costOf, type Intervention } from './game/round';
+import { resultLines, trialHeading, type ItemKind, type RoundSummary, type Side } from './game/protocol';
+import { Rng } from './sim/rng';
+import { challengeFromHash, challengeToHash } from './game/challenge';
+import { recordOf, replay } from './game/record';
+import type { Sim } from './sim/sim';
+import { unlockAudio } from './audio/context';
+import { createContactState, extractContactEvents } from './audio/contacts';
+import { createSfx } from './audio/sfx';
+import { createMusic } from './audio/music';
+import { applyPrefs, getPrefs, setMusicMode, setMutedPref } from './audio/prefs';
 import { loadSim } from './loadSim';
 import { Viewer } from './render/viewer';
 
@@ -26,6 +36,22 @@ const HINT: Record<(typeof ITEM_GESTURE)[ItemId], string> = {
   'drag-aim': 'Press on the target, drag the way it should fly',
 };
 
+const kindOf = (i: Intervention): ItemKind => (i.kind === 'place' || i.kind === 'throw' ? i.item : i.kind);
+
+/** Which side of the robot (walking towards +x, left is +y) something travelling along (dx, dy) comes from. */
+function sideFrom(dx: number, dy: number): Side {
+  if (Math.abs(dx) >= Math.abs(dy)) return dx < 0 ? 'front' : 'back';
+  return dy < 0 ? 'left' : 'right';
+}
+
+function directionOf(i: Intervention): Side | undefined {
+  if (i.kind === 'push') return sideFrom(i.force[0], i.force[1]);
+  if (i.kind === 'wind') return sideFrom(i.dir[0], i.dir[1]);
+  if (i.kind === 'throw') return sideFrom(i.vel[0], i.vel[1]);
+  if (i.kind === 'vacuum') return sideFrom(i.heading[0], i.heading[1]);
+  return undefined;
+}
+
 const costText = (id: ItemId) => (id === 'push' ? 'by force' : `${config.items[id].cost} N·s`);
 
 async function main() {
@@ -39,6 +65,61 @@ async function main() {
   let shownResult = false;
   let started = false;
   let item: ItemId = 'push';
+  // Challenge from the URL: same seed, and the challenger's score to beat (found by replaying their inputs).
+  let challenge: { seed: number; target: number | null } | null = null;
+  const parsed = challengeFromHash(location.hash);
+  if (parsed && !parsed.ok) {
+    $('challenge').hidden = false;
+    $('challenge').textContent = `This challenge link cannot be used. ${parsed.reason}`;
+  } else if (parsed?.ok) {
+    const r = await replay(sim, parsed.value);
+    challenge = { seed: parsed.value.seed, target: r.round.status === 'fell' ? r.round.impulse : null };
+    $('challenge').hidden = false;
+    $('challenge').textContent =
+      challenge.target === null ? 'Challenge. The previous subject remained upright. Do better.' : `Challenge. Beat ${challenge.target.toFixed(1)} N·s.`;
+  }
+
+  // Pose history of the live round, for the slow-motion replay of the fall (no re-simulation needed).
+  let history: Float64Array[] = [];
+  const snapPoses = () => history.push(sim.bodyPoses(new Float64Array(7 * sim.bodyCount)));
+  const framePoses = (f: Float64Array) => ({ bodyPoses: (out: Float64Array) => (out.set(f), out) }) as unknown as Sim;
+  const REPLAY_SLOW = 0.25;
+  let replayT = 0;
+  let replayI = -1;
+  const replayRange = (): [number, number] => {
+    const f = round.fallTick ?? history.length - 1;
+    return [Math.max(0, f - 45), Math.min(history.length - 1, f + 70)];
+  };
+
+  const sfx = createSfx();
+  const contacts = createContactState();
+  let soundedInputs = 0;
+  const music = createMusic();
+  applyPrefs(music);
+  const unlock = () => {
+    void unlockAudio();
+    void music.start();
+  };
+  addEventListener('pointerdown', unlock, { once: true });
+  addEventListener('keydown', unlock, { once: true });
+  const modeBtn = $<HTMLButtonElement>('music-mode');
+  const muteBtn = $<HTMLButtonElement>('mute');
+  const syncSound = () => {
+    const p = getPrefs();
+    modeBtn.textContent = p.mode === 'classical' ? 'Music: Classical' : 'Music: Lab';
+    modeBtn.setAttribute('aria-label', p.mode === 'classical' ? 'Music: classical. Switch to laboratory ambience.' : 'Music: laboratory ambience. Switch to classical.');
+    muteBtn.textContent = p.muted ? 'Muted' : 'Sound on';
+    muteBtn.setAttribute('aria-pressed', String(p.muted));
+  };
+  modeBtn.addEventListener('click', () => {
+    setMusicMode(getPrefs().mode === 'classical' ? 'lab' : 'classical');
+    syncSound();
+  });
+  muteBtn.addEventListener('click', () => {
+    setMutedPref(!getPrefs().muted);
+    syncSound();
+  });
+  syncSound();
 
   // item bar
   const bar = $('items');
@@ -91,10 +172,16 @@ async function main() {
     );
   };
 
-  const start = (seed = fixedSeed ?? randomSeed()) => {
+  const start = (seed = challenge?.seed ?? fixedSeed ?? randomSeed()) => {
     trial++;
     round.start(seed);
     viewer.reset(sim);
+    history = [];
+    snapPoses();
+    replayI = -1;
+    replayT = 0;
+    $('share-status').textContent = '';
+    $('share-link').hidden = true;
     shownResult = false;
     $('result').hidden = true;
     $('dock').hidden = false;
@@ -104,6 +191,8 @@ async function main() {
     syncBar();
     layout();
     aim?.cancel();
+    sfx.stopAll();
+    soundedInputs = 0;
     acc = 0;
   };
 
@@ -122,17 +211,72 @@ async function main() {
 
   const showResult = () => {
     shownResult = true;
+    sfx.setSlides({});
     aim.enabled = false;
     aim.cancel();
     const fell = round.status === 'fell';
-    $('r-trial').textContent = `Trial ${trial}`;
-    $('r-line').textContent = fell ? 'Subject is no longer upright.' : 'Subject remained upright.';
+    const inputs = round.inputs;
+    const xm = sim.data.xmat;
+    const tiltX = xm[sim.pelvisBody * 9 + 2]!; // where the pelvis's up axis leans: +x is forward, +y is left
+    const tiltY = xm[sim.pelvisBody * 9 + 5]!;
+    const summary: RoundSummary = {
+      trial,
+      won: fell,
+      score: round.impulse,
+      seconds: fell && round.fallTick !== null ? round.fallTick / config.sim.policyHz : round.seconds,
+      items: inputs.map((i) => ({
+        kind: kindOf(i),
+        tick: i.tick,
+        impulse: costOf(i),
+        direction: directionOf(i),
+        force: i.kind === 'push' ? Math.hypot(...i.force) : undefined,
+      })),
+      fellTo: fell ? (Math.abs(tiltX) >= Math.abs(tiltY) ? (tiltX > 0 ? 'front' : 'back') : tiltY > 0 ? 'left' : 'right') : undefined,
+      lastItem: inputs.length ? kindOf(inputs[inputs.length - 1]!) : undefined,
+      interventionsUsed: inputs.length,
+    };
+    const lines = resultLines(summary, new Rng(round.seed ^ (trial * 2654435761)));
+    $('r-trial').textContent = trialHeading(trial);
+    $('r-line').replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
+    if (challenge) {
+      const mine = round.impulse;
+      const note =
+        !fell ? 'Challenge not beaten. The subject remained upright.'
+        : challenge.target === null ? 'Challenge beaten. The previous subject did not fall.'
+        : mine < challenge.target ? `Challenge beaten by ${(challenge.target - mine).toFixed(1)} N·s.`
+        : mine === challenge.target ? 'Challenge tied. The result is the same to one decimal.'
+        : `Challenge not beaten. ${(mine - challenge.target).toFixed(1)} N·s over.`;
+      $('r-line').append(Object.assign(document.createElement('span'), { textContent: note }));
+    }
     $('r-score').textContent = round.impulse.toFixed(1);
     $('result').hidden = false;
     $('dock').hidden = true;
     layout();
     $<HTMLButtonElement>('again').focus({ preventScroll: true });
   };
+
+  $('challenge-btn').addEventListener('click', async () => {
+    if (!round.finished) return;
+    const rec = recordOf(round, sim);
+    const url = `${location.origin}${location.pathname}${challengeToHash({ v: rec.v, seed: rec.seed, inputs: [...rec.inputs] })}`;
+    const status = $('share-status');
+    const box = $<HTMLInputElement>('share-link');
+    try {
+      if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+        await navigator.share({ title: config.title, text: `Beat my score: ${rec.score.toFixed(1)} N·s`, url });
+        status.textContent = 'Challenge shared.';
+        return;
+      }
+      await navigator.clipboard.writeText(url);
+      status.textContent = 'Challenge link copied.';
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      status.textContent = 'Copy the link below.';
+      box.hidden = false;
+      box.value = url;
+      box.select();
+    }
+  });
 
   const again = () => {
     aim.enabled = true;
@@ -155,6 +299,7 @@ async function main() {
   let acc = 0;
   let last = performance.now();
   let busy = false;
+  let lastFrame = performance.now();
   const frame = async (now: number) => {
     requestAnimationFrame(frame);
     acc = Math.min(acc + ((now - last) / 1000) * speed, 0.25);
@@ -164,12 +309,42 @@ async function main() {
       while (acc >= dt && !round.finished) {
         await round.step();
         viewer.push(sim);
+        snapPoses();
+        const f = extractContactEvents(sim, contacts);
+        if (speed <= 1.5) {
+          sfx.onEvents(f.events);
+          sfx.setSlides(f.slide);
+          // the wind is a force applied by the sim, not a contact: sound it from the applied inputs
+          for (; soundedInputs < round.inputs.length; soundedInputs++) {
+            const i = round.inputs[soundedInputs]!;
+            if (i.tick >= round.tick) break;
+            if (i.kind === 'wind') sfx.wind(i.peak, i.ticks / config.sim.policyHz);
+          }
+        }
         acc -= dt;
       }
       busy = false;
     }
     if (round.finished) acc = 0;
-    viewer.draw(round.finished ? 1 : acc / dt);
+    if (round.finished && shownResult && round.status === 'fell' && history.length > 2) {
+      // slow-motion loop of the fall behind the result panel
+      const [a, b] = replayRange();
+      replayT += ((now - lastFrame) / 1000) * config.sim.policyHz * REPLAY_SLOW;
+      if (a + replayT > b + 12) {
+        replayT = 0;
+        replayI = -1;
+      }
+      const t = Math.min(a + replayT, b);
+      const i = Math.min(Math.floor(t), b - 1);
+      if (i !== replayI) {
+        if (replayI < 0) viewer.reset(framePoses(history[i]!));
+        else viewer.push(framePoses(history[i]!));
+        viewer.push(framePoses(history[i + 1]!));
+        replayI = i;
+      }
+      viewer.draw(Math.min(t - i, 0.999));
+    } else viewer.draw(round.finished ? 1 : acc / dt);
+    lastFrame = now;
     $('impulse').textContent = round.impulse.toFixed(1);
     $('time').textContent = Math.min(round.seconds, config.round.seconds).toFixed(1);
     syncBar();

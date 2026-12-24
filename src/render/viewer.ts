@@ -11,6 +11,16 @@ const MJ_BOX = 6;
 /** Unused items are parked 50 m above the world; anything higher than this is not drawn. */
 const HIDE_ABOVE_Z = 20;
 
+/** Optional settings for an offscreen viewer (video export). Without them the viewer fills its host and follows its size. */
+export interface ViewerOptions {
+  /** Fixed drawing-buffer size in pixels: pixel ratio 1, the aspect is width/height, no resize listener. */
+  fixedSize?: { width: number; height: number };
+  /** Multiplies the camera distance (default 1; below 1 moves the camera closer). */
+  cameraScale?: number;
+  /** Also follow the pelvis sideways (default: only along x, as the game does). Keeps a robot that falls sideways centred. */
+  followY?: boolean;
+}
+
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -24,10 +34,17 @@ export class Viewer {
   /** Pixels at the bottom of the screen covered by the UI. The picture is shifted up so the robot stays in the free part. */
   private insetTarget = 0;
   private inset = 0;
+  private readonly fixedSize: { width: number; height: number } | null;
+  private readonly cameraScale: number;
+  private readonly followY: boolean;
+  private readonly onResize = () => this.resize();
 
-  constructor(private readonly host: HTMLElement, sim: Sim) {
+  constructor(private readonly host: HTMLElement, sim: Sim, opts: ViewerOptions = {}) {
+    this.fixedSize = opts.fixedSize ?? null;
+    this.cameraScale = opts.cameraScale ?? 1;
+    this.followY = opts.followY ?? false;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.fixedSize ? 1 : Math.min(devicePixelRatio, 2));
     host.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color('#ffffff');
     this.camera.up.set(0, 0, 1);
@@ -97,7 +114,7 @@ export class Viewer {
     this.curr = new Float64Array(7 * sim.bodyCount);
     sim.bodyPoses(this.prev);
     sim.bodyPoses(this.curr);
-    addEventListener('resize', () => this.resize());
+    if (!this.fixedSize) addEventListener('resize', this.onResize);
     this.resize();
   }
 
@@ -123,9 +140,12 @@ export class Viewer {
     this.insetTarget = Math.max(0, px);
   }
 
+  private dims(): { w: number; h: number } {
+    return this.fixedSize ? { w: this.fixedSize.width, h: this.fixedSize.height } : { w: this.host.clientWidth, h: this.host.clientHeight };
+  }
+
   private applyInset(): void {
-    const w = this.host.clientWidth;
-    const h = this.host.clientHeight;
+    const { w, h } = this.dims();
     if (this.inset === 0) this.camera.clearViewOffset();
     else this.camera.setViewOffset(w, h, 0, this.inset / 2, w, h);
     this.camera.updateProjectionMatrix();
@@ -174,9 +194,8 @@ export class Viewer {
   }
 
   resize(): void {
-    const w = this.host.clientWidth;
-    const h = this.host.clientHeight;
-    this.renderer.setSize(w, h);
+    const { w, h } = this.dims();
+    this.renderer.setSize(w, h, !this.fixedSize);
     this.camera.aspect = w / h;
     this.applyInset();
   }
@@ -186,6 +205,28 @@ export class Viewer {
     sim.bodyPoses(this.prev);
     sim.bodyPoses(this.curr);
     this.target.set(this.curr[7 * this.pelvisIdx]!, 0, 0.8);
+  }
+
+  /**
+   * Show poses taken from elsewhere (a recorded replay) instead of a live sim: `prev` and `curr` are two
+   * consecutive control steps in `Sim.bodyPoses` layout; `draw(alpha)` then blends between them.
+   */
+  setPoseFrame(prev: Float64Array, curr: Float64Array): void {
+    this.prev.set(prev);
+    this.curr.set(curr);
+  }
+
+  /** Put the follow camera on the pelvis at once (first frame of a clip), with no easing. */
+  snapCamera(): void {
+    this.target.set(this.curr[7 * this.pelvisIdx]!, this.followY ? this.curr[7 * this.pelvisIdx + 1]! : 0, 0.8);
+  }
+
+  /** Release the GL context and the canvas (an offscreen viewer is not needed any more). */
+  dispose(): void {
+    removeEventListener('resize', this.onResize);
+    this.renderer.dispose();
+    this.renderer.forceContextLoss();
+    this.renderer.domElement.remove();
   }
 
   /** Call once per physics/control step with the fresh state. */
@@ -222,10 +263,11 @@ export class Viewer {
     }
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
-    this.target.lerp(new THREE.Vector3(pelvis.x, 0, 0.8), 0.08);
+    this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), 0.08);
     // a tall narrow screen sees little of the floor ahead, so pull the camera back
     const back = Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect));
-    this.camera.position.set(this.target.x + 1.2 * back, -4.2 * back, 1.5 + 0.4 * (back - 1));
+    const k = this.cameraScale;
+    this.camera.position.set(this.target.x + 1.2 * back * k, this.target.y - 4.2 * back * k, 1.5 + 0.4 * (back - 1));
     this.camera.lookAt(this.target);
     this.floorFollow();
     this.renderer.render(this.scene, this.camera);
