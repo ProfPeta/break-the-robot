@@ -12,9 +12,12 @@
       <div class="title">Trial <span id="trial">1</span></div>
       <div class="row"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
       <div class="row"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small>/ 20 s</small></span></div>
-      <div class="row"><span class="k">Pushes</span><span class="v" id="pips"></span></div>
+      <div class="row"><span class="k">Actions</span><span class="v" id="pips"></span></div>
     </div>
-    <div id="hint" hidden>Drag from the robot to push it</div>
+    <div id="dock">
+      <div id="hint" aria-live="polite" hidden>Drag from the robot to push it</div>
+      <div id="items" role="group" aria-label="Choose an intervention. Keys 1 to 9."></div>
+    </div>
     <div id="result" hidden role="status">
       <div class="head"><span id="r-trial">Trial 1</span><span>Result</span></div>
       <div class="body">

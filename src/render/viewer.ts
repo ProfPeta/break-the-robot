@@ -5,7 +5,11 @@ import type { Sim } from '../sim/sim';
 const MJ_PLANE = 0;
 const MJ_SPHERE = 2;
 const MJ_CAPSULE = 3;
+const MJ_ELLIPSOID = 4;
+const MJ_CYLINDER = 5;
 const MJ_BOX = 6;
+/** Unused items are parked 50 m above the world; anything higher than this is not drawn. */
+const HIDE_ABOVE_Z = 20;
 
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
@@ -16,6 +20,10 @@ export class Viewer {
   private curr: Float64Array;
   private target = new THREE.Vector3(0, 0, 0.8);
   private readonly pelvisIdx: number;
+  private readonly itemBody = new Set<number>();
+  /** Pixels at the bottom of the screen covered by the UI. The picture is shifted up so the robot stays in the free part. */
+  private insetTarget = 0;
+  private inset = 0;
 
   constructor(private readonly host: HTMLElement, sim: Sim) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
@@ -35,21 +43,55 @@ export class Viewer {
       this.bodies.push(o);
       this.scene.add(o);
     }
+    for (let b = 0; b < sim.bodyCount; b++) {
+      let name = '';
+      try {
+        name = sim.model.body(b).name;
+      } catch {
+        /* unnamed body */
+      }
+      if (name.startsWith('item_')) this.itemBody.add(b);
+    }
     const mat = new THREE.MeshStandardMaterial({ color: '#d9d9d9', roughness: 0.6 });
     const accent = new THREE.MeshStandardMaterial({ color: '#FFD100', roughness: 0.5 });
+    const itemMats = new Map<string, THREE.MeshStandardMaterial>();
+    const outline = new THREE.LineBasicMaterial({ color: '#0a0a0a' });
     for (const g of sim.geoms()) {
       if (g.type === MJ_PLANE) continue;
+      const isItem = this.itemBody.has(g.body);
       let geo: THREE.BufferGeometry | null = null;
+      const [s0, s1, s2] = g.size;
       if (g.type === MJ_CAPSULE) {
-        geo = new THREE.CapsuleGeometry(g.size[0], g.size[1] * 2, 4, 10);
+        geo = new THREE.CapsuleGeometry(s0, s1 * 2, 4, 10);
         geo.rotateX(Math.PI / 2); // MuJoCo capsules run along local z
-      } else if (g.type === MJ_SPHERE) geo = new THREE.SphereGeometry(g.size[0], 16, 12);
-      else if (g.type === MJ_BOX) geo = new THREE.BoxGeometry(g.size[0] * 2, g.size[1] * 2, g.size[2] * 2);
+      } else if (g.type === MJ_SPHERE) geo = new THREE.SphereGeometry(s0, 16, 12);
+      else if (g.type === MJ_ELLIPSOID) {
+        geo = new THREE.SphereGeometry(1, 20, 12);
+        geo.scale(s0, s1, s2);
+      } else if (g.type === MJ_CYLINDER) {
+        geo = new THREE.CylinderGeometry(s0, s0, s1 * 2, 28);
+        geo.rotateX(Math.PI / 2); // MuJoCo cylinders run along local z
+      } else if (g.type === MJ_BOX) geo = new THREE.BoxGeometry(s0 * 2, s1 * 2, s2 * 2);
       if (!geo) continue;
-      const mesh = new THREE.Mesh(geo, g.body === this.pelvisIdx ? accent : mat);
+      let material: THREE.Material = g.body === this.pelvisIdx ? accent : mat;
+      if (isItem) {
+        const key = g.rgba.join(',');
+        let m = itemMats.get(key);
+        if (!m) {
+          m = new THREE.MeshStandardMaterial({ color: new THREE.Color(g.rgba[0], g.rgba[1], g.rgba[2]), roughness: 0.55 });
+          itemMats.set(key, m);
+        }
+        material = m;
+      }
+      const mesh = new THREE.Mesh(geo, material);
       mesh.position.set(...g.pos);
       mesh.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
       this.bodies[g.body]!.add(mesh);
+      if (isItem) {
+        // a thin black outline keeps pale items (ice, cake) readable on the white floor
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), outline);
+        mesh.add(edges);
+      }
     }
     this.prev = new Float64Array(7 * sim.bodyCount);
     this.curr = new Float64Array(7 * sim.bodyCount);
@@ -67,6 +109,26 @@ export class Viewer {
     ray.setFromCamera(ndc, this.camera);
     const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -planeZ);
     return ray.ray.intersectPlane(plane, new THREE.Vector3());
+  }
+
+  /** Where a world point is on screen, in CSS pixels relative to the viewport. */
+  worldScreen(x: number, y: number, z: number): { x: number; y: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const v = new THREE.Vector3(x, y, z).project(this.camera);
+    return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+  }
+
+  /** Tell the viewer how many pixels at the bottom of the screen the UI covers. */
+  setBottomInset(px: number): void {
+    this.insetTarget = Math.max(0, px);
+  }
+
+  private applyInset(): void {
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    if (this.inset === 0) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(w, h, 0, this.inset / 2, w, h);
+    this.camera.updateProjectionMatrix();
   }
 
   /** Where a body is on screen, in CSS pixels relative to the viewport. */
@@ -116,7 +178,7 @@ export class Viewer {
     const h = this.host.clientHeight;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
-    this.camera.updateProjectionMatrix();
+    this.applyInset();
   }
 
   /** Snap to the sim's current pose (new round), with no interpolation from the old one. */
@@ -149,11 +211,21 @@ export class Viewer {
       qa.set(p[i + 4]!, p[i + 5]!, p[i + 6]!, p[i + 3]!);
       qb.set(c[i + 4]!, c[i + 5]!, c[i + 6]!, c[i + 3]!);
       o.quaternion.copy(qa.slerp(qb, alpha));
+      o.visible = o.position.z < HIDE_ABOVE_Z;
+    }
+    if (Math.abs(this.insetTarget - this.inset) > 0.5) {
+      this.inset += (this.insetTarget - this.inset) * 0.2;
+      this.applyInset();
+    } else if (this.inset !== this.insetTarget) {
+      this.inset = this.insetTarget;
+      this.applyInset();
     }
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
     this.target.lerp(new THREE.Vector3(pelvis.x, 0, 0.8), 0.08);
-    this.camera.position.set(this.target.x + 1.2, -4.2, 1.5);
+    // a tall narrow screen sees little of the floor ahead, so pull the camera back
+    const back = Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect));
+    this.camera.position.set(this.target.x + 1.2 * back, -4.2 * back, 1.5 + 0.4 * (back - 1));
     this.camera.lookAt(this.target);
     this.floorFollow();
     this.renderer.render(this.scene, this.camera);

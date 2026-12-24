@@ -38,7 +38,9 @@ const yawQuat = (yaw: number): [number, number, number, number] => [r3(Math.cos(
 export const pushOf = (body: string, dir: readonly [number, number], strength01: number): NewIntervention => {
   const [dx, dy] = unit(dir[0], dir[1]);
   const F = Math.min(1, Math.max(0, strength01)) * config.push.maxForce;
-  return { kind: 'push', body, force: [r3(dx * F), r3(dy * F), 0], ticks: config.push.ticks };
+  // Round down, never up, so the rounded force can never exceed the cap (it would break the score limit).
+  const fl = (v: number) => Math.trunc(v * 1000) / 1000;
+  return { kind: 'push', body, force: [fl(dx * F), fl(dy * F), 0], ticks: config.push.ticks };
 };
 
 export const windOf = (dir: readonly [number, number]): NewIntervention => ({

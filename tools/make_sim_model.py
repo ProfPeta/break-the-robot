@@ -45,16 +45,17 @@ SLOTS = 3
 PARK_Z = 50.0
 world = root.find("worldbody")
 ITEMS = {
-    # name: (free?, [geom attribute dicts], body attrs)
-    "ball": (True, [dict(type="sphere", size="0.11", mass="0.45", friction="0.6 0.005 0.0001", solref="0.04 0.12", rgba="0.95 0.35 0.2 1")]),
-    "cake": (True, [dict(type="box", size="0.14 0.14 0.06", mass="1.8", friction="1.2 0.02 0.001", solref="0.03 3.0", solimp="0.8 0.95 0.005", rgba="0.96 0.8 0.85 1")]),
-    "fish": (True, [dict(type="capsule", fromto="-0.18 0 0 0.18 0 0", size="0.05", mass="1.1", friction="0.05 0.002 0.0001", solref="0.02 1.2", rgba="0.45 0.6 0.75 1"),
-                    dict(type="box", pos="-0.23 0 0", size="0.04 0.07 0.008", mass="0.1", friction="0.05 0.002 0.0001", solref="0.02 1.2", rgba="0.4 0.55 0.7 1")]),
-    "pan": (True, [dict(type="cylinder", size="0.14 0.014", mass="1.3", friction="0.9 0.01 0.001", solref="0.02 0.45", rgba="0.15 0.15 0.15 1"),
-                   dict(type="capsule", fromto="0.14 0 0 0.42 0 0", size="0.014", mass="0.4", friction="0.9 0.01 0.001", solref="0.02 0.45", rgba="0.1 0.1 0.1 1")]),
-    "vacuum": (True, [dict(type="cylinder", pos="0 0 0.045", size="0.17 0.045", mass="3.0", friction="0.9 0.01 0.001", solref="0.02 1.0", rgba="0.25 0.25 0.3 1")]),
-    "banana": (False, [dict(type="ellipsoid", pos="0 0 0.007", size="0.11 0.045 0.007", friction="0.03 0.001 0.0001", rgba="1 0.85 0.1 1")]),
-    "ice": (False, [dict(type="box", pos="0 0 0.003", size="0.45 0.35 0.003", friction="0.02 0.001 0.0001", rgba="0.75 0.9 1 1")]),
+    # name: (free?, [geom attribute dicts]). Masses are deliberately larger than life (see DECISIONS.md):
+    # a 33 kg robot that survives 50-100 N·s pushes is not toppled by a real 0.5 kg ball.
+    "ball": (True, [dict(type="sphere", size="0.12", mass="2.0", friction="0.6 0.005 0.0001", solref="0.04 0.12", rgba="0.95 0.35 0.2 1")]),
+    "cake": (True, [dict(type="box", size="0.16 0.16 0.07", mass="6.0", friction="1.2 0.02 0.001", solref="0.03 3.0", solimp="0.8 0.95 0.005", rgba="0.96 0.8 0.85 1")]),
+    "fish": (True, [dict(type="capsule", fromto="-0.25 0 0 0.25 0 0", size="0.06", mass="3.8", friction="0.05 0.002 0.0001", solref="0.02 1.2", rgba="0.45 0.6 0.75 1"),
+                    dict(type="box", pos="-0.31 0 0", size="0.05 0.08 0.008", mass="0.2", friction="0.05 0.002 0.0001", solref="0.02 1.2", rgba="0.4 0.55 0.7 1")]),
+    "pan": (True, [dict(type="cylinder", size="0.15 0.015", mass="2.8", friction="0.9 0.01 0.001", solref="0.02 0.45", rgba="0.15 0.15 0.15 1"),
+                   dict(type="capsule", fromto="0.15 0 0 0.45 0 0", size="0.015", mass="0.7", friction="0.9 0.01 0.001", solref="0.02 0.45", rgba="0.1 0.1 0.1 1")]),
+    "vacuum": (True, [dict(type="cylinder", pos="0 0 0.045", size="0.18 0.045", mass="6.0", friction="0.35 0.01 0.001", solref="0.02 1.0", rgba="0.25 0.25 0.3 1")]),
+    "banana": (False, [dict(type="ellipsoid", pos="0 0 0.008", size="0.20 0.09 0.008", friction="0.002 0.001 0.0001", rgba="1 0.85 0.1 1")]),
+    "ice": (False, [dict(type="box", pos="0 0 0.002", size="0.35 0.28 0.002", friction="0.12 0.001 0.0001", rgba="0.75 0.9 1 1")]),
 }
 item_keyframe_qpos = []
 item_keyframe_mpos = []

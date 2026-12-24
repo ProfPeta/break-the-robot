@@ -333,7 +333,7 @@ export class Sim {
         const ax = ((v.vdes[0] - data.qvel[v.vadr]!) * m) / 0.15;
         const ay = ((v.vdes[1] - data.qvel[v.vadr + 1]!) * m) / 0.15;
         const n = Math.hypot(ax, ay);
-        const k = n > 40 ? 40 / n : 1;
+        const k = n > 100 ? 100 / n : 1;
         f[v.body * 6] += ax * k;
         f[v.body * 6 + 1] += ay * k;
       }
