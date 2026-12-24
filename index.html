@@ -5,40 +5,55 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>Break the Robot</title>
     <meta name="description" content="A walking robot, a physics simulation, and you. Knock it over with as little force as you can." />
+    <meta name="theme-color" content="#FFFFFF" />
+    <!-- the game is always a white laboratory: it ignores the system dark mode on purpose -->
+    <meta name="color-scheme" content="light" />
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <div id="app"></div>
-    <div id="hud" aria-live="off">
-      <div class="title">Trial <span id="trial">1</span></div>
-      <div class="row"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
-      <div class="row"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small>/ 20 s</small></span></div>
-      <div class="row"><span class="k">Actions</span><span class="v" id="pips"></span></div>
-    </div>
-    <div id="challenge" hidden role="status"></div>
-    <div id="sound" role="group" aria-label="Sound">
-      <button id="music-mode" type="button" aria-label="Music: classical. Switch to laboratory ambience.">Music: Classical</button>
-      <button id="mute" type="button" aria-pressed="false" aria-label="Mute all sound">Sound on</button>
-    </div>
-    <div id="dock">
-      <div id="kb" aria-live="polite" hidden></div>
-      <div id="hint" aria-live="polite" hidden>Drag from the robot to push it</div>
-      <div id="items" role="group" aria-label="Choose an intervention. Keys 1 to 9."></div>
-    </div>
-    <div id="result" hidden role="status">
-      <div class="head"><span id="r-trial">Trial 1</span><span>Result</span></div>
-      <div class="body">
-        <p class="line" id="r-line"></p>
-        <p class="score"><b id="r-score">0.0</b><span>N·s used. Lower is better.</span></p>
+    <main>
+      <h1 class="sr-only">Break the Robot</h1>
+      <p id="help" class="sr-only">
+        A walking humanoid robot in a laboratory. Knock it over with as little force as you can. Keys 1 to 9 choose an intervention, the arrow keys
+        set its direction and level, Enter applies it, Escape cancels a drag, R restarts the round.
+      </p>
+      <div id="app"></div>
+      <div id="top">
+        <div id="hud" role="group" aria-label="Round status" aria-live="off">
+          <div class="title">Trial <span id="trial">1</span></div>
+          <div class="row"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
+          <div class="row"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small><span class="max">/ 20 </span>s</small></span></div>
+          <div class="row"><span class="k">Actions</span><span class="v" id="pips" role="img" aria-label="3 interventions left"></span></div>
+        </div>
+        <div id="challenge" hidden role="status"></div>
+        <div id="sound" role="group" aria-label="Sound">
+          <button id="music-mode" type="button" aria-label="Music: classical. Switch to laboratory ambience.">Music: Classical</button>
+          <button id="mute" type="button" aria-pressed="false" aria-label="Sound: on">Sound: on</button>
+        </div>
       </div>
-      <div class="actions">
-        <button id="again" type="button">Again</button>
-        <button id="challenge-btn" type="button" class="secondary">Challenge a friend</button>
-        <button id="video-btn" type="button" class="secondary" hidden>Save video</button>
+      <div id="dock">
+        <div id="kb" aria-live="polite" hidden></div>
+        <div id="hint" aria-live="polite" hidden>Drag from the robot to push it</div>
+        <div id="items" role="group" aria-label="Choose an intervention. Keys 1 to 9." aria-describedby="help"></div>
       </div>
-      <p id="share-status" role="status"></p>
-      <input id="share-link" type="text" readonly hidden aria-label="Challenge link" />
-    </div>
-    <div id="loading" style="position:fixed;inset:0;display:grid;place-items:center;font:700 14px ui-monospace,Menlo,monospace;letter-spacing:.1em;background:#fff">LOADING SIMULATION</div>
+      <div id="result" hidden role="group" aria-labelledby="r-trial">
+        <div class="head"><span id="r-trial">Trial 1</span><span>Result</span></div>
+        <div class="body">
+          <p class="line" id="r-line"></p>
+          <p class="score"><b id="r-score">0.0</b><span>N·s used. Lower is better.</span></p>
+        </div>
+        <div class="actions">
+          <button id="again" type="button">Again</button>
+          <button id="challenge-btn" type="button" class="secondary">Challenge a friend</button>
+          <button id="video-btn" type="button" class="secondary" hidden>Save video</button>
+        </div>
+        <p id="share-status" role="status"></p>
+        <input id="share-link" type="text" readonly hidden aria-label="Challenge link" />
+      </div>
+      <!-- read out once when a round ends; the visible result panel is not a live region, so its buttons stay silent -->
+      <div id="announce" class="sr-only" role="status"></div>
+      <div id="loading" role="status" style="position:fixed;inset:0;z-index:10;display:grid;place-items:center;font:700 14px ui-monospace,Menlo,monospace;letter-spacing:.1em;background:#fff;color:#0a0a0a">LOADING SIMULATION</div>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

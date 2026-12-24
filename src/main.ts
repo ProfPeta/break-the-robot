@@ -8,7 +8,8 @@ import { Rng } from './sim/rng';
 import { challengeFromHash, challengeToHash } from './game/challenge';
 import { recordOf, replay } from './game/record';
 import type { Sim } from './sim/sim';
-import { unlockAudio } from './audio/context';
+import { audio, unlockAudio } from './audio/context';
+import { installAudioGuard } from './audio/lifecycle';
 import { createContactState, extractContactEvents } from './audio/contacts';
 import { createSfx } from './audio/sfx';
 import { createMusic } from './audio/music';
@@ -63,6 +64,8 @@ async function main() {
   const sim = await loadSim();
   const round = new Round(sim);
   const viewer = new Viewer($('app'), sim);
+  viewer.renderer.domElement.setAttribute('role', 'img');
+  viewer.renderer.domElement.setAttribute('aria-label', 'A humanoid robot walking in a white laboratory');
   let trial = 0;
   let shownResult = false;
   let lastRecord: RoundRecord | null = null;
@@ -104,20 +107,25 @@ async function main() {
   let soundedInputs = 0;
   const music = createMusic();
   applyPrefs(music);
-  const unlock = () => {
-    void unlockAudio();
-    void music.start();
-  };
-  addEventListener('pointerdown', unlock, { once: true });
-  addEventListener('keydown', unlock, { once: true });
+  // Audio starts inside a user gesture (pointerdown/up, touchend, click or a key: each browser counts a different one),
+  // pauses with a hidden tab and resumes on return. See src/audio/lifecycle.ts.
+  const audioGuard = installAudioGuard({
+    events: window,
+    doc: document,
+    ctx: () => audio().ctx,
+    unlock: () => Promise.all([unlockAudio(), music.start()]),
+    music,
+  });
   const modeBtn = $<HTMLButtonElement>('music-mode');
   const muteBtn = $<HTMLButtonElement>('mute');
   const syncSound = () => {
     const p = getPrefs();
     modeBtn.textContent = p.mode === 'classical' ? 'Music: Classical' : 'Music: Lab';
     modeBtn.setAttribute('aria-label', p.mode === 'classical' ? 'Music: classical. Switch to laboratory ambience.' : 'Music: laboratory ambience. Switch to classical.');
-    muteBtn.textContent = p.muted ? 'Muted' : 'Sound on';
-    muteBtn.setAttribute('aria-pressed', String(p.muted));
+    const sound = p.muted ? 'Sound: off' : 'Sound: on';
+    muteBtn.textContent = sound;
+    muteBtn.setAttribute('aria-label', sound);
+    muteBtn.setAttribute('aria-pressed', String(!p.muted));
   };
   modeBtn.addEventListener('click', () => {
     setMusicMode(getPrefs().mode === 'classical' ? 'lab' : 'classical');
@@ -132,14 +140,21 @@ async function main() {
   // item bar
   const bar = $('items');
   const buttons = new Map<ItemId, HTMLButtonElement>();
+  const descs = Object.assign(document.createElement('div'), { hidden: true });
+  document.body.appendChild(descs);
   ITEM_ORDER.forEach((id, i) => {
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.item = id;
     b.setAttribute('aria-pressed', 'false');
-    b.setAttribute('aria-label', `${ITEM_LABEL[id]}, ${id === 'push' ? 'cost by force' : `cost ${config.items[id].cost} newton-seconds`}. Key ${i + 1}.`);
+    // the accessible name is the visible words (WCAG 2.5.3); the full item name and the key are the description
+    const full = ITEM_LABEL[id].toLowerCase() === SHORT[id].toLowerCase() ? '' : `${ITEM_LABEL[id]}. `;
+    const desc = Object.assign(document.createElement('span'), { id: `item-desc-${id}`, textContent: `${full}Key ${i + 1}.` });
+    descs.appendChild(desc);
+    b.setAttribute('aria-describedby', desc.id);
     const key = document.createElement('span');
     key.className = 'key';
+    key.setAttribute('aria-hidden', 'true');
     key.textContent = String(i + 1);
     const name = document.createElement('span');
     name.className = 'name';
@@ -148,7 +163,10 @@ async function main() {
     cost.className = 'cost';
     cost.textContent = costText(id);
     b.append(key, name, cost);
-    b.addEventListener('click', () => selectItem(id));
+    b.addEventListener('click', (e) => {
+      selectItem(id);
+      if (e.detail === 0) kbShow(); // chosen from the keyboard: show the arrow-key help
+    });
     bar.appendChild(b);
     buttons.set(id, b);
   });
@@ -162,16 +180,41 @@ async function main() {
     const can = round.canAct;
     for (const b of buttons.values()) if (b.disabled === can) b.disabled = !can;
   };
+  /** Tell the viewer which parts of the screen the UI covers, so the robot and the floor ahead stay in the free part. */
   const layout = () => {
     const dock = $('dock');
     const result = $('result');
-    viewer.setBottomInset(!result.hidden ? result.offsetHeight + 24 : dock.hidden ? 0 : dock.offsetHeight);
+    const topBox = $('top').getBoundingClientRect();
+    const phone = matchMedia('(max-width: 640px) and (min-height: 501px)').matches;
+    const side = matchMedia('(max-height: 500px) and (min-width: 561px)').matches;
+    // the result panel may not grow into the top cluster (beside the robot it only has to clear the sound buttons)
+    const reserve = side ? $('sound').getBoundingClientRect().bottom : topBox.bottom;
+    document.documentElement.style.setProperty('--top-reserve', `${Math.ceil(reserve + 8)}px`);
+    const ins = { top: phone ? topBox.bottom + 6 : 0, right: 0, bottom: 0, left: 0 };
+    if (!result.hidden) {
+      const r = result.getBoundingClientRect();
+      if (side) {
+        // short landscape screen: the panel stands at the right, the robot is centred in what is left
+        ins.right = innerWidth - r.left + 8;
+      } else {
+        ins.bottom = innerHeight - r.top + 8;
+        // a standing robot in the free band must not reach under the sound buttons
+        if (!phone) ins.top = $('sound').getBoundingClientRect().bottom + 6;
+      }
+    } else if (!dock.hidden) ins.bottom = dock.offsetHeight;
+    viewer.setInsets(ins);
   };
   addEventListener('resize', layout);
+  addEventListener('orientationchange', layout);
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(layout);
+    for (const id of ['dock', 'result', 'top']) ro.observe($(id));
+  }
   selectItem('push');
 
   const pips = $('pips');
   const renderPips = () => {
+    pips.setAttribute('aria-label', `${round.remaining} of ${config.round.interventions} interventions left`);
     pips.replaceChildren(
       ...Array.from({ length: config.round.interventions }, (_, i) => {
         const el = document.createElement('i');
@@ -191,6 +234,9 @@ async function main() {
     replayT = 0;
     $('share-status').textContent = '';
     $('share-link').hidden = true;
+    $('announce').textContent = '';
+    document.body.classList.remove('is-result');
+    viewer.setLookAhead(true);
     shownResult = false;
     $('result').hidden = true;
     $('dock').hidden = false;
@@ -267,7 +313,12 @@ async function main() {
     $('r-score').textContent = round.impulse.toFixed(1);
     $('result').hidden = false;
     $('dock').hidden = true;
+    document.body.classList.add('is-result');
+    viewer.setLookAhead(false);
     layout();
+    // the panel itself is silent; this is the one announcement of the outcome
+    const spoken = Array.from($('r-line').children, (c) => c.textContent).join(' ');
+    $('announce').textContent = `${trialHeading(trial)}. ${spoken} ${round.impulse.toFixed(1)} newton-seconds used. Lower is better.`;
     $<HTMLButtonElement>('again').focus({ preventScroll: true });
   };
 
@@ -343,6 +394,8 @@ async function main() {
   };
   $('again').addEventListener('click', again);
   addEventListener('keydown', (e) => {
+    // typing in the share-link field is not game input
+    if ((e.target as HTMLElement | null)?.tagName === 'INPUT') return;
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key >= '1' && e.key <= '9') {
       const id = ITEM_ORDER[Number(e.key) - 1];
       if (id && round.canAct && !shownResult) selectItem(id);
@@ -355,7 +408,9 @@ async function main() {
         ArrowUp: () => (kb.level = Math.min(1, Math.round((kb.level + LEVEL_STEP) * 10) / 10)),
         ArrowDown: () => (kb.level = Math.max(0.1, Math.round((kb.level - LEVEL_STEP) * 10) / 10)),
       };
-      const onButton = document.activeElement?.tagName === 'BUTTON';
+      const focused = document.activeElement as HTMLElement | null;
+      // Enter on the item button that is already selected applies it (a keyboard player tabs to a button, picks it, aims with the arrows)
+      const onButton = focused?.tagName === 'BUTTON' && !(focused.closest('#items') && focused.getAttribute('aria-pressed') === 'true');
       if (arrows[e.key]) {
         e.preventDefault();
         arrows[e.key]!();
@@ -375,6 +430,7 @@ async function main() {
         return;
       }
     }
+    if (e.ctrlKey || e.metaKey || e.altKey) return; // Cmd+R / Ctrl+R stay the browser's reload
     if (e.key === 'r' || e.key === 'R' || (shownResult && (e.key === 'Enter' || e.key === ' ') && document.activeElement?.tagName !== 'BUTTON')) {
       e.preventDefault();
       again();
@@ -382,6 +438,8 @@ async function main() {
   });
 
   const dt = 1 / config.sim.policyHz;
+  /** Longest a frame may spend stepping the sim, in ms. Past it the clock falls behind instead of the page freezing. */
+  const STEP_BUDGET_MS = 28;
   let acc = 0;
   let last = performance.now();
   let busy = false;
@@ -392,6 +450,7 @@ async function main() {
     last = now;
     if (!busy) {
       busy = true;
+      const t0 = performance.now();
       while (acc >= dt && !round.finished) {
         await round.step();
         viewer.push(sim);
@@ -408,6 +467,11 @@ async function main() {
           }
         }
         acc -= dt;
+        if (performance.now() - t0 > STEP_BUDGET_MS) {
+          // a slow device plays in slow motion; it never tries to catch up (no spiral of death)
+          acc = Math.min(acc, dt);
+          break;
+        }
       }
       busy = false;
     }
@@ -465,6 +529,8 @@ async function main() {
         return out;
       },
       item: () => item,
+      /** Web Audio state and the music, for the visibility test. */
+      audio: () => ({ state: audio().ctx.state, nowPlaying: music.nowPlaying()?.title ?? null, armed: audioGuard.armed }),
       async headlessWalk(s: number, seconds: number) {
         sim.reset(s);
         let fellAt: number | null = null;

@@ -101,9 +101,20 @@ export class Aim {
     addEventListener('pointermove', (e) => this.move(e));
     addEventListener('pointerup', (e) => this.up(e));
     addEventListener('pointercancel', (e) => this.onCancel(e));
+    // no long-press menu, no pinch zoom (iOS Safari reports a pinch as gesture events), no page scroll under the finger
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    for (const t of ['gesturestart', 'gesturechange', 'gestureend']) canvas.addEventListener(t, (e) => e.preventDefault());
     addEventListener('keydown', (e) => {
       if (e.key === 'Escape') this.hide();
     });
+    // a gesture that loses its pointer (the window or tab loses focus, a call comes in) must not stay half-made
+    addEventListener('blur', () => this.hide());
+    document.addEventListener('visibilitychange', () => document.hidden && this.hide());
+  }
+
+  /** True while a drag is in progress. */
+  get active(): boolean {
+    return this.press !== null;
   }
 
   /** Abort a gesture in progress (new round, result shown). */
@@ -138,11 +149,23 @@ export class Aim {
       gesture,
       body: gesture === 'drag-body' ? this.nearest(e.clientX, e.clientY) : '',
     };
+    try {
+      (e.target as Element).setPointerCapture(e.pointerId); // moves and the release keep coming even outside the canvas
+    } catch {
+      /* a synthetic event has no active pointer */
+    }
     this.draw(e.clientX, e.clientY);
   }
 
   private move(e: PointerEvent): void {
-    if (this.press && e.pointerId === this.press.id) this.draw(e.clientX, e.clientY);
+    const p = this.press;
+    if (!p || e.pointerId !== p.id) return;
+    // a mouse button released outside the window sends no pointerup: do not keep dragging
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      this.hide();
+      return;
+    }
+    this.draw(e.clientX, e.clientY);
   }
 
   private onCancel(e: PointerEvent): void {

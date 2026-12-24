@@ -23,6 +23,19 @@ export interface ViewerOptions {
   followY?: boolean;
 }
 
+/** Pixels at each screen edge that the UI covers (CSS pixels). */
+export interface Insets { top: number; right: number; bottom: number; left: number }
+const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
+/** Distance from the camera to its target at `back = 1` (the offset (1.1, -3.7, 0.7) below), and what 45 degrees of view then span. */
+const BASE_DIST = Math.sqrt(1.1 * 1.1 + 3.7 * 3.7 + 0.7 * 0.7);
+const VIEW_M = 2 * BASE_DIST * Math.tan((45 / 2) * (Math.PI / 180));
+/** The robot is 1.3 m tall; with room for a lean and a push it should fit this many metres of the free band. */
+const FIT_HEIGHT_M = 1.8;
+/** Metres of floor the free band should show across: the robot (0.5 m) plus what it is about to walk onto. */
+const FIT_WIDTH_M = 1.6;
+/** On a narrow screen the robot stands this far from the left edge of the free band, so the floor ahead is in view. */
+const ROBOT_X_FRACTION = 0.26;
+
 export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
@@ -33,9 +46,13 @@ export class Viewer {
   private target = new THREE.Vector3(0, 0, 0.8);
   private readonly pelvisIdx: number;
   private readonly itemBody = new Set<number>();
-  /** Pixels at the bottom of the screen covered by the UI. The picture is shifted up so the robot stays in the free part. */
-  private insetTarget = 0;
-  private inset = 0;
+  /** Pixels of the screen covered by the UI on each side. The picture is shifted and zoomed so the robot stays in the free part. */
+  private insetTarget: Insets = { ...NO_INSETS };
+  private inset: Insets = { ...NO_INSETS };
+  private resizeObserver: ResizeObserver | null = null;
+  /** 1: look ahead of the robot on a narrow screen (play); 0: centre on it (a fall in replay can go either way). */
+  private aheadTarget = 1;
+  private aheadK = 1;
   private readonly fixedSize: { width: number; height: number } | null;
   private readonly cameraScale: number;
   private readonly followY: boolean;
@@ -147,7 +164,15 @@ export class Viewer {
     this.curr = new Float64Array(7 * sim.bodyCount);
     sim.bodyPoses(this.prev);
     sim.bodyPoses(this.curr);
-    if (!this.fixedSize) addEventListener('resize', this.onResize);
+    if (!this.fixedSize) {
+      // follows the host box (window resize, rotation, the phone's address bar sliding away) and falls back to the window events
+      addEventListener('resize', this.onResize);
+      addEventListener('orientationchange', this.onResize);
+      if (typeof ResizeObserver !== 'undefined') {
+        this.resizeObserver = new ResizeObserver(this.onResize);
+        this.resizeObserver.observe(host);
+      }
+    }
     this.resize();
     // the real meshes: at once if an earlier viewer has loaded them, else when the fetch is done (capsules until then)
     const ready = robotVisualIfLoaded();
@@ -211,9 +236,20 @@ export class Viewer {
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
 
+  /** Tell the viewer how many pixels at each edge of the screen the UI covers (the picture eases to the new framing). */
+  setInsets(i: Partial<Insets>): void {
+    const v = (n: number | undefined) => Math.max(0, n ?? 0);
+    this.insetTarget = { top: v(i.top), right: v(i.right), bottom: v(i.bottom), left: v(i.left) };
+  }
+
+  /** On a narrow screen the robot stands near the left edge so the floor ahead shows. Off: it stays centred (replay of a fall). */
+  setLookAhead(on: boolean): void {
+    this.aheadTarget = on ? 1 : 0;
+  }
+
   /** Tell the viewer how many pixels at the bottom of the screen the UI covers. */
   setBottomInset(px: number): void {
-    this.insetTarget = Math.max(0, px);
+    this.setInsets({ bottom: px });
   }
 
   private dims(): { w: number; h: number } {
@@ -222,9 +258,26 @@ export class Viewer {
 
   private applyInset(): void {
     const { w, h } = this.dims();
-    if (this.inset === 0) this.camera.clearViewOffset();
-    else this.camera.setViewOffset(w, h, 0, this.inset / 2, w, h);
+    const { top, right, bottom, left } = this.inset;
+    if (top === 0 && right === 0 && bottom === 0 && left === 0) this.camera.clearViewOffset();
+    else this.camera.setViewOffset(w, h, (right - left) / 2, (bottom - top) / 2, w, h);
     this.camera.updateProjectionMatrix();
+  }
+
+  /**
+   * How far to pull the camera back (1 = the desktop framing) so the robot fits the free part of the screen and
+   * enough floor shows ahead of it, and how far to look ahead of the robot (metres) on a narrow screen.
+   */
+  private framing(): { back: number; ahead: number } {
+    const { w, h } = this.dims();
+    const freeW = Math.max(120, w - this.inset.left - this.inset.right);
+    const freeH = Math.max(120, h - this.inset.top - this.inset.bottom);
+    // pixels per metre must not exceed what lets the robot fit the band and the floor ahead fit the width
+    const maxPxPerM = Math.min(freeH / FIT_HEIGHT_M, freeW / FIT_WIDTH_M);
+    const back = Math.min(2.4, Math.max(1, h / (VIEW_M * maxPxPerM)));
+    const widthM = (w / h) * VIEW_M * back * (freeW / w);
+    const narrow = Math.min(1, Math.max(0, (4 - widthM) / 1.2));
+    return { back, ahead: ((0.5 - ROBOT_X_FRACTION) * widthM) * narrow };
   }
 
   /** Where a body is on screen, in CSS pixels relative to the viewport. */
@@ -232,6 +285,18 @@ export class Viewer {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const v = this.bodies[body]!.position.clone().project(this.camera);
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+  }
+
+  private easeInsets(): void {
+    const keys = ['top', 'right', 'bottom', 'left'] as const;
+    let changed = false;
+    for (const k of keys) {
+      const d = this.insetTarget[k] - this.inset[k];
+      if (d === 0) continue;
+      this.inset[k] = Math.abs(d) > 0.5 ? this.inset[k] + d * 0.2 : this.insetTarget[k];
+      changed = true;
+    }
+    if (changed) this.applyInset();
   }
 
   /** The floor and the tape follow the robot in whole-metre steps (their patterns repeat every metre or finer). */
@@ -277,6 +342,8 @@ export class Viewer {
   dispose(): void {
     this.disposed = true;
     removeEventListener('resize', this.onResize);
+    removeEventListener('orientationchange', this.onResize);
+    this.resizeObserver?.disconnect();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
@@ -312,21 +379,18 @@ export class Viewer {
       o.quaternion.copy(qa.slerp(qb, alpha));
       o.visible = o.position.z < HIDE_ABOVE_Z;
     }
-    if (Math.abs(this.insetTarget - this.inset) > 0.5) {
-      this.inset += (this.insetTarget - this.inset) * 0.2;
-      this.applyInset();
-    } else if (this.inset !== this.insetTarget) {
-      this.inset = this.insetTarget;
-      this.applyInset();
-    }
+    this.easeInsets();
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
     this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), 0.08);
-    // a tall narrow screen sees little of the floor ahead, so pull the camera back
-    const back = Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect));
+    // a narrow or covered screen sees little of the floor ahead: pull the camera back, and look a little ahead of the robot
+    // (the offscreen video viewer keeps its fixed framing: pulled back by the aspect only)
+    const { back, ahead } = this.fixedSize ? { back: Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect)), ahead: 0 } : this.framing();
     const k = this.cameraScale;
-    this.camera.position.set(this.target.x + 1.1 * back * k, this.target.y - 3.7 * back * k, 1.5 + 0.4 * (back - 1));
-    this.camera.lookAt(this.target);
+    this.aheadK += (this.aheadTarget - this.aheadK) * 0.08;
+    const lookX = this.target.x + ahead * this.aheadK;
+    this.camera.position.set(lookX + 1.1 * back * k, this.target.y - 3.7 * back * k, 1.5 + 0.4 * (back - 1));
+    this.camera.lookAt(lookX, this.target.y, this.target.z);
     this.floorFollow();
     const now = performance.now();
     const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
