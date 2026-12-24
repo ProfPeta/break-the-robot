@@ -75,3 +75,11 @@
 - **Slow-motion replay:** the live round stores the body poses of every control step (about 3 KB each); after a fall the last 3 s loop at 0.25x behind the result panel. No re-simulation, so it is exact and costs nothing.
 - **Music** (`MUSIC.md`): three pieces entered by hand as note data (Beethoven Ode to Joy and Für Elise, Mozart Ah! vous dirai-je, Maman), own synthesized instruments, no recordings. Wagner was left out: the author could not reproduce the tunes note for note. The transcriptions were written from memory and should be proof-read by a musician.
 - **Sound effects** are synthesized from MuJoCo contacts (`audio/contacts.ts`, `audio/sfx.ts`); the binding's `mj_contactForce` returns zeros, so normal force is rebuilt from `efc_force`. They have been checked numerically (RMS, peak, clicks), not listened to.
+
+## Phase 5, Look (meshes and scene)
+
+- **Real robot meshes:** `tools/make_visual_meshes.py` turns the mjlab scene's 19 MB of STL visuals into `public/model/g1_visual.bin` (0.68 MB, int16 positions, int8 normals, uint16 indices) and `g1_visual.json` (manifest, 11 kB), about 39k triangles in 35 parts on 30 bodies. Bodies are keyed by the sim's body names. Quadric decimation, crease-aware smooth normals. The collision geometry is untouched.
+- **No brand marking:** `logo_link.STL` (the chest logo plate) is not shipped. The yellow accent is a clipped band round the chest, drawn over the grey shell with a depth offset.
+- **Licence of the meshes:** Unitree G1 meshes via MuJoCo Menagerie `unitree_g1` and mjlab, BSD-3-Clause (`reference/demo-build/unitree_rl_mjlab/licenses/LICENSE.unitree_g1`). THIRD_PARTY_NOTICES.md must carry that text; clause 3 forbids using the holder's name to endorse, hence the "unofficial" note.
+- **Viewer:** the capsule robot is built first and stays as the fallback; the meshes replace it when `model/g1_visual.*` has loaded (URL from `import.meta.env.BASE_URL`). The parsed data is cached module-wide, so the offscreen video viewer gets them at once.
+- **Scene:** fog fades floor and background into white, hazard tape far behind, a real shadow map (1024, follows the robot) shown by a shadow-only plane, wind streaks read from `sim.snapshot().winds` in `Viewer.push` (live play only; a replayed fall shows no wind because the recorded frames hold poses only).

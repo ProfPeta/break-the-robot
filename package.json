@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
+  "author": "Petr Mrázek",
   "engines": {
     "node": ">=24"
   },
@@ -15,7 +16,8 @@
     "typecheck": "tsc -p .",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "fixtures": "cd tools && uv run python make_sim_model.py && PYTHONPATH=. uv run python make_fixtures.py"
+    "fixtures": "cd tools && uv run python make_sim_model.py && PYTHONPATH=. uv run python make_fixtures.py",
+    "test:all": "npm run typecheck && npm test && npm run test:e2e"
   },
   "devDependencies": {
     "@playwright/test": "^1.66.1",

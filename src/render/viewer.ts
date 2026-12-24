@@ -1,6 +1,8 @@
 /** Draws the simulation. Reads state only; never writes to the sim. */
 import * as THREE from 'three';
 import type { Sim } from '../sim/sim';
+import { makeFloor, makeMarkings, makeShadowCatcher, WindStreaks, windShape } from './lab';
+import { buildBodyMeshes, loadRobotVisual, robotVisualIfLoaded, type RobotVisualData } from './robotVisual';
 
 const MJ_PLANE = 0;
 const MJ_SPHERE = 2;
@@ -38,6 +40,17 @@ export class Viewer {
   private readonly cameraScale: number;
   private readonly followY: boolean;
   private readonly onResize = () => this.resize();
+  /** Capsule stand-ins of the robot's own bodies; replaced by the real meshes once they have loaded. */
+  private readonly capsules: THREE.Mesh[] = [];
+  private readonly sun = new THREE.DirectionalLight('#ffffff', 1.8);
+  private readonly floorMesh: THREE.Object3D;
+  private readonly shadowCatcher: THREE.Object3D;
+  private readonly followMarks: THREE.Object3D[];
+  private readonly wind = new WindStreaks();
+  /** The gust being drawn, as last seen in the live sim. */
+  private windState: { dir: readonly [number, number]; age: number; total: number } | null = null;
+  private lastDraw = 0;
+  private disposed = false;
 
   constructor(private readonly host: HTMLElement, sim: Sim, opts: ViewerOptions = {}) {
     this.fixedSize = opts.fixedSize ?? null;
@@ -48,11 +61,29 @@ export class Viewer {
     host.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color('#ffffff');
     this.camera.up.set(0, 0, 1);
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#c8c8c8', 1.6));
-    const sun = new THREE.DirectionalLight('#ffffff', 1.4);
-    sun.position.set(3, -4, 6);
-    this.scene.add(sun);
-    this.scene.add(this.makeFloor());
+    // bright and soft: a strong hemisphere fill, one directional light that also casts the shadow
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#d4d4d4', 1.35));
+    this.sun.position.set(3, -4, 6);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(1024, 1024);
+    const sc = this.sun.shadow.camera;
+    sc.left = sc.bottom = -2.5;
+    sc.right = sc.top = 2.5;
+    sc.near = 1;
+    sc.far = 16;
+    this.sun.shadow.bias = -0.0004;
+    this.sun.shadow.radius = 3;
+    this.scene.add(this.sun, this.sun.target);
+    // the floor and the far background fade into the white (no horizon line, no sky colour)
+    this.scene.fog = new THREE.Fog("#ffffff", 8, 32);
+    const aniso = this.renderer.capabilities.getMaxAnisotropy();
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.floorMesh = makeFloor(aniso);
+    this.shadowCatcher = makeShadowCatcher();
+    const marks = makeMarkings(aniso);
+    this.followMarks = [this.floorMesh, ...marks.follow];
+    this.scene.add(this.floorMesh, this.shadowCatcher, ...marks.follow, ...marks.fixed, this.wind.object);
 
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
@@ -104,6 +135,8 @@ export class Viewer {
       mesh.position.set(...g.pos);
       mesh.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
       this.bodies[g.body]!.add(mesh);
+      mesh.castShadow = true;
+      if (!isItem) this.capsules.push(mesh);
       if (isItem) {
         // a thin black outline keeps pale items (ice, cake) readable on the white floor
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), outline);
@@ -116,6 +149,49 @@ export class Viewer {
     sim.bodyPoses(this.curr);
     if (!this.fixedSize) addEventListener('resize', this.onResize);
     this.resize();
+    // the real meshes: at once if an earlier viewer has loaded them, else when the fetch is done (capsules until then)
+    const ready = robotVisualIfLoaded();
+    if (ready) this.useRobotMeshes(sim, ready);
+    else void loadRobotVisual().then((data) => data && !this.disposed && this.useRobotMeshes(sim, data));
+  }
+
+  /** Swap the capsule stand-ins for the real meshes. Bodies are found by name; if any name is unknown the capsules stay. */
+  private useRobotMeshes(sim: Sim, data: RobotVisualData): void {
+    if (this.capsules.length === 0) return;
+    const ids = new Map<string, number>();
+    try {
+      for (const name of Object.keys(data.bodies)) ids.set(name, sim.model.body(name).id);
+    } catch (e) {
+      console.warn('robot meshes do not match the model, keeping capsules:', e);
+      return;
+    }
+    const mats = new Map<string, THREE.Material>();
+    const material = (color: string, overlay: boolean) => {
+      const key = `${color}|${overlay}`;
+      let m = mats.get(key);
+      if (!m) {
+        m = new THREE.MeshStandardMaterial({
+          color,
+          roughness: overlay ? 0.5 : 0.62,
+          metalness: 0,
+          // an overlay lies on the shell's own surface: pull it towards the camera so it wins the depth test
+          polygonOffset: overlay,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+        mats.set(key, m);
+      }
+      return m;
+    };
+    for (const [name, id] of ids) {
+      const holder = this.bodies[id];
+      if (holder) for (const mesh of buildBodyMeshes(data, name, material)) holder.add(mesh);
+    }
+    for (const c of this.capsules) {
+      c.parent?.remove(c);
+      c.geometry.dispose();
+    }
+    this.capsules.length = 0;
   }
 
   /** World point under a screen position, on the horizontal plane z = planeZ. Null if the ray misses it. */
@@ -158,39 +234,15 @@ export class Viewer {
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
 
+  /** The floor and the tape follow the robot in whole-metre steps (their patterns repeat every metre or finer). */
   private floorFollow(): void {
-    const floor = this.scene.children.find((o) => o instanceof THREE.Mesh && o.geometry instanceof THREE.PlaneGeometry);
-    if (floor) floor.position.set(Math.round(this.target.x), 0, -0.001);
-  }
-
-  /** A white floor with a 1 m grid (and a finer 0.25 m one), as a repeating texture. */
-  private makeFloor(): THREE.Mesh {
-    const c = document.createElement('canvas');
-    c.width = c.height = 512;
-    const g = c.getContext('2d')!;
-    g.fillStyle = '#f4f4f4';
-    g.fillRect(0, 0, 512, 512);
-    g.strokeStyle = '#dcdcdc';
-    g.lineWidth = 2;
-    for (let i = 1; i < 4; i++) {
-      g.beginPath();
-      g.moveTo(i * 128, 0);
-      g.lineTo(i * 128, 512);
-      g.moveTo(0, i * 128);
-      g.lineTo(512, i * 128);
-      g.stroke();
-    }
-    g.strokeStyle = '#9c9c9c';
-    g.lineWidth = 4;
-    g.strokeRect(0, 0, 512, 512);
-    const tex = new THREE.CanvasTexture(c);
-    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-    tex.repeat.set(200, 200);
-    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
-    tex.colorSpace = THREE.SRGBColorSpace;
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ map: tex }));
-    floor.position.z = -0.001;
-    return floor;
+    const x = Math.round(this.target.x);
+    for (const o of this.followMarks) o.position.x = x;
+    this.shadowCatcher.position.set(this.target.x, this.target.y, 0.0005);
+    // the light and its shadow box ride along with the robot
+    this.sun.target.position.set(this.target.x, this.target.y, 0.4);
+    this.sun.position.set(this.target.x + 3, this.target.y - 4, 6.4);
+    this.sun.target.updateMatrixWorld();
   }
 
   resize(): void {
@@ -223,6 +275,7 @@ export class Viewer {
 
   /** Release the GL context and the canvas (an offscreen viewer is not needed any more). */
   dispose(): void {
+    this.disposed = true;
     removeEventListener('resize', this.onResize);
     this.renderer.dispose();
     this.renderer.forceContextLoss();
@@ -233,6 +286,11 @@ export class Viewer {
   push(sim: Sim): void {
     [this.prev, this.curr] = [this.curr, this.prev];
     sim.bodyPoses(this.curr);
+    // a wind gust has no body: read it from the live sim (replayed frames have no `snapshot`, so a replay shows no wind)
+    if (typeof sim.snapshot === 'function') {
+      const w = sim.snapshot().winds[0];
+      this.windState = w ? { dir: w.dir, age: w.age, total: w.total } : null;
+    } else this.windState = null;
   }
 
   /** alpha in [0, 1): how far between the previous and the current control step to draw. */
@@ -267,9 +325,14 @@ export class Viewer {
     // a tall narrow screen sees little of the floor ahead, so pull the camera back
     const back = Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect));
     const k = this.cameraScale;
-    this.camera.position.set(this.target.x + 1.2 * back * k, this.target.y - 4.2 * back * k, 1.5 + 0.4 * (back - 1));
+    this.camera.position.set(this.target.x + 1.1 * back * k, this.target.y - 3.7 * back * k, 1.5 + 0.4 * (back - 1));
     this.camera.lookAt(this.target);
     this.floorFollow();
+    const now = performance.now();
+    const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
+    this.lastDraw = now;
+    const ws = this.windState;
+    this.wind.update(dt, ws?.dir ?? [1, 0], ws ? windShape(ws.age + alpha, ws.total) : 0, this.target);
     this.renderer.render(this.scene, this.camera);
   }
 }

@@ -1,0 +1,77 @@
+# Deploys the built game to GitHub Pages.
+#
+# MANUAL ONLY: this workflow runs when someone presses "Run workflow" in the Actions tab.
+# There is deliberately no push, pull_request or schedule trigger.
+#
+# One-time repository setting: Settings > Pages > Build and deployment > Source = "GitHub Actions".
+#
+# Actions are pinned to a major version tag (not a commit SHA) on purpose: all of them are
+# published by GitHub itself (the `actions` organisation), the major tag receives security
+# fixes without editing this file, and a major bump is a deliberate edit. Do not add
+# third-party actions here without pinning them to a full commit SHA.
+name: Deploy to GitHub Pages (manual)
+
+on:
+  workflow_dispatch:
+
+# Least privilege: read the repository, publish to Pages, and let deploy-pages
+# request the OIDC token that proves the deployment comes from this workflow.
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deployment at a time. A running deployment is never cancelled half way.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js (version from .nvmrc)
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies (exact versions from package-lock.json)
+        run: npm ci
+
+      - name: Unit tests
+        run: npm test
+
+      # `npm run build` runs `tsc -p .` and then `vite build`. The Vite config uses the
+      # relative base './', so the same output works from https://<user>.github.io/<repo>/
+      # without knowing the repository name.
+      - name: Build
+        run: npm run build
+
+      # The build minifies away the license banners of the libraries, so ship the texts
+      # next to the game (Apache-2.0, MIT and BSD-3-Clause ask for this).
+      - name: Add license files to the site
+        run: |
+          cp LICENSE NOTICE THIRD_PARTY_NOTICES.md dist/
+          mkdir -p dist/licenses
+          cp docs/licenses/* dist/licenses/
+          touch dist/.nojekyll
+
+      - name: Upload the site as a Pages artifact
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

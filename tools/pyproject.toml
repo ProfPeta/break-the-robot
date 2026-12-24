@@ -3,4 +3,12 @@ name = "btr-tools"
 version = "0.0.0"
 description = "Reference rollouts and parity fixtures for Break the Robot"
 requires-python = ">=3.11"
-dependencies = ["mujoco==3.11.0", "onnxruntime", "numpy", "onnx"]
+dependencies = [
+    "mujoco==3.11.0",
+    "onnxruntime",
+    "numpy",
+    "onnx",
+    "numpy-stl>=4.1.4",
+    "trimesh>=5.2.6",
+    "fast-simplification>=0.2.0",
+]
