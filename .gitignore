@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.tools/
+reference/
+.DS_Store
+*.log
+.vite/
+playwright-report/
+test-results/
+trailer/work/
+.venv/
+__pycache__/
