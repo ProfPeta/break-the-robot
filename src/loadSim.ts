@@ -45,12 +45,16 @@ async function loadMujocoModule() {
   return loadMujoco({ wasmBinary });
 }
 
+/** The three real steps of loading, reported to the loading screen as each one finishes (in any order). */
+export type LoadStage = 'physics' | 'policy' | 'model';
+
 /** Loads MuJoCo WASM, ONNX Runtime Web (CPU, one thread) and the model files, then creates a Sim. */
-export async function loadSim(): Promise<Sim> {
+export async function loadSim(onStage?: (done: LoadStage) => void): Promise<Sim> {
   const base = import.meta.env.BASE_URL;
+  const done = <T>(p: Promise<T>, stage: LoadStage) => p.then((v) => (onStage?.(stage), v));
   // Start every download at once; the big ones are the critical path.
-  const mujocoP = loadMujocoModule();
-  const modelP = fetch(`${base}model/g1_sim.xml`).then((r) => r.text());
+  const mujocoP = done(loadMujocoModule(), 'physics');
+  const modelP = done(fetch(`${base}model/g1_sim.xml`).then((r) => r.text()), 'model');
   const policyP = fetch(`${base}model/policy.onnx`).then((r) => r.arrayBuffer());
   const ort = await import('onnxruntime-web/wasm');
   ort.env.wasm.numThreads = 1; // determinism: one thread, WASM backend, never WebGPU
@@ -59,6 +63,7 @@ export async function loadSim(): Promise<Sim> {
     const { default: url } = await import('../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url');
     ort.env.wasm.wasmBinary = await fetchWasm(url);
   }
-  const [mujoco, modelXml, policy] = await Promise.all([mujocoP, modelP, policyP]);
+  const policyDone = done(policyP, 'policy'); // the runtime and the policy file are both here
+  const [mujoco, modelXml, policy] = await Promise.all([mujocoP, modelP, policyDone]);
   return Sim.create({ mujoco, ort, modelXml, policy: new Uint8Array(policy) });
 }

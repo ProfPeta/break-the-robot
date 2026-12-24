@@ -121,6 +121,9 @@ export class Sim {
   private readonly gyroAdr: number;
   private readonly obs = new Float32Array(98);
   private lastAction = new Float32Array(N);
+  /** Position-servo stiffness of each joint as the model has it, and whether the motors are currently off. */
+  private readonly kp = new Float64Array(N);
+  private limpOn = false;
   private pushes: ActivePush[] = [];
   private winds: ActiveWind[] = [];
   private vacuums: ActiveVacuum[] = [];
@@ -148,7 +151,8 @@ export class Sim {
       const act = actForJoint.get(id);
       if (act === undefined) throw new Error(`No actuator for ${name}`);
       this.act[j] = act;
-      this.actionScale[j] = (0.25 * m.actuator_forcerange[2 * act + 1]!) / m.actuator_gainprm[10 * act]!;
+      this.kp[j] = m.actuator_gainprm[10 * act]!;
+      this.actionScale[j] = (0.25 * m.actuator_forcerange[2 * act + 1]!) / this.kp[j]!;
     });
     this.pelvis = m.body('robot/pelvis').id;
     this.gyroAdr = m.sensor_adr[m.sensor('robot/imu_ang_vel').id]!;
@@ -182,6 +186,7 @@ export class Sim {
   reset(seed: number, opts: { jointNoise?: number } = {}): void {
     const { mj, model, data } = this;
     this.seedValue = seed >>> 0;
+    this.setLimp(false);
     mj.mj_resetDataKeyframe(model, data, 0);
     const rng = new Rng(this.seedValue);
     const qpos = data.qpos;
@@ -289,14 +294,36 @@ export class Sim {
 
   /** One control step: observe, run the policy, set targets, take 4 physics steps (50 Hz). */
   async step(): Promise<void> {
-    const input = new this.ort.Tensor('float32', this.observe().slice(), [1, 98]);
-    const out = await this.session.run({ obs: input });
-    const action = out['actions']!.data as Float32Array;
-    const ctrl = this.data.ctrl;
-    for (let j = 0; j < N; j++) ctrl[this.act[j]!] = DEFAULT_POS[j]! + this.actionScale[j]! * action[j]!;
-    this.lastAction.set(action);
+    // Fall protection, as on the real robot: once the pelvis has tilted past the fall angle the motors lose their
+    // position stiffness and only damp (the policy has never seen a robot on the floor and would thrash its limbs).
+    // The fall itself is already decided by then, so score and result are unaffected. Recomputed from the live state
+    // every step, so snapshots and replays need to carry nothing extra.
+    const limp = this.data.xmat[this.pelvis * 9 + 8]! < COS_FALL;
+    this.setLimp(limp);
+    if (limp) {
+      this.lastAction.fill(0);
+    } else {
+      const input = new this.ort.Tensor('float32', this.observe().slice(), [1, 98]);
+      const out = await this.session.run({ obs: input });
+      const action = out['actions']!.data as Float32Array;
+      const ctrl = this.data.ctrl;
+      for (let j = 0; j < N; j++) ctrl[this.act[j]!] = DEFAULT_POS[j]! + this.actionScale[j]! * action[j]!;
+      this.lastAction.set(action);
+    }
     this.physics();
     this.tickCount++;
+  }
+
+  /** Motors on (position servo) or off (damping only: zero stiffness, the model's own velocity term stays). */
+  private setLimp(on: boolean): void {
+    if (on === this.limpOn) return;
+    const m = this.model;
+    for (let j = 0; j < N; j++) {
+      const a = this.act[j]!;
+      m.actuator_gainprm[10 * a] = on ? 0 : this.kp[j]!;
+      m.actuator_biasprm[10 * a + 1] = on ? 0 : -this.kp[j]!;
+    }
+    this.limpOn = on;
   }
 
   /** Wind force factor at a tick of the gust, 0..1: a trapezoid with linear ramps (no trigonometry). */

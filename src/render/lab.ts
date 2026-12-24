@@ -4,6 +4,47 @@ import * as THREE from 'three';
 export const ACCENT = '#FFD100';
 const INK = '#0a0a0a';
 
+const envCache = new WeakMap<THREE.WebGLRenderer, THREE.Texture>();
+
+/**
+ * A small bright studio for reflections (no file, nothing to download): a light-grey room, a pale floor and a few
+ * emissive soft boxes, prefiltered once into a PMREM cube. Shiny parts of the robot reflect it, so metal and glossy plastic
+ * look believable on the white lab floor. z is up; the key box sits where the sun is (front, left of the camera, high).
+ */
+export function studioEnvironment(renderer: THREE.WebGLRenderer): THREE.Texture {
+  const hit = envCache.get(renderer);
+  if (hit) return hit;
+  const scene = new THREE.Scene();
+  const unlit = (level: number, side: THREE.Side = THREE.FrontSide) =>
+    new THREE.MeshBasicMaterial({ color: new THREE.Color(level, level, level), side, fog: false });
+  const room = new THREE.Mesh(new THREE.BoxGeometry(18, 18, 9), unlit(0.78, THREE.BackSide));
+  room.position.z = 3.5;
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(18, 18), unlit(0.92));
+  floor.position.z = -1;
+  scene.add(room, floor);
+  const panel = (w: number, h: number, pos: [number, number, number], look: [number, number, number], level: number) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), unlit(level, THREE.DoubleSide));
+    m.position.set(...pos);
+    m.lookAt(...look);
+    scene.add(m);
+  };
+  panel(7, 3, [0, 0, 4.4], [0, 0, 0], 5); // ceiling bank
+  panel(4, 4, [3.5, -5, 4.2], [0, 0, 1], 11); // key
+  panel(2.2, 5, [-6, 1, 2.6], [0, 0, 1], 4.5); // rim from behind-left
+  panel(3, 3, [6, 3, 3], [0, 0, 1], 3.2); // fill
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const tex = pmrem.fromScene(scene, 0.03).texture;
+  pmrem.dispose();
+  scene.traverse((o) => {
+    if (o instanceof THREE.Mesh) {
+      o.geometry.dispose();
+      (o.material as THREE.Material).dispose();
+    }
+  });
+  envCache.set(renderer, tex);
+  return tex;
+}
+
 /** Size of the floor and tape planes. They follow the robot in whole-metre steps, so patterns must repeat every metre or finer. */
 const SPAN = 200;
 /** Where the hazard tape runs, behind the robot as seen from the camera (the camera looks along +y). */
@@ -26,24 +67,41 @@ function repeating(c: HTMLCanvasElement, rx: number, ry: number, maxAniso: numbe
   return tex;
 }
 
-/** Near-white floor with a light grey 1 m grid and a finer 0.25 m one. Fog fades it into the white background. */
+/**
+ * Near-white floor, like polished vinyl: a light grey 1 m grid (a little stronger) and a finer 0.25 m one, with a small
+ * cross at every 1 m crossing. Fog fades it into the white background. The texture repeats every metre.
+ */
 export function makeFloor(maxAniso: number): THREE.Mesh {
-  const [c, g] = canvas(512, 512);
-  g.fillStyle = '#f6f6f6';
-  g.fillRect(0, 0, 512, 512);
-  g.strokeStyle = '#e6e6e6';
+  const N = 1024;
+  const [c, g] = canvas(N, N);
+  g.fillStyle = '#f7f7f6';
+  g.fillRect(0, 0, N, N);
+  // minor lines every 0.25 m
+  g.strokeStyle = '#ebebea';
   g.lineWidth = 2;
+  g.beginPath();
   for (let i = 1; i < 4; i++) {
-    g.beginPath();
-    g.moveTo(i * 128, 0);
-    g.lineTo(i * 128, 512);
-    g.moveTo(0, i * 128);
-    g.lineTo(512, i * 128);
-    g.stroke();
+    g.moveTo(i * N / 4, 0);
+    g.lineTo(i * N / 4, N);
+    g.moveTo(0, i * N / 4);
+    g.lineTo(N, i * N / 4);
   }
-  g.strokeStyle = '#bdbdbd';
-  g.lineWidth = 4;
-  g.strokeRect(0, 0, 512, 512);
+  g.stroke();
+  // major lines on the tile edge (half the stroke lies on each side of the repeat, so the line is seamless)
+  g.strokeStyle = '#d3d3d2';
+  g.lineWidth = 5;
+  g.strokeRect(0, 0, N, N);
+  // a small cross at the crossing, in the darker grey
+  g.strokeStyle = '#b9b9b8';
+  g.lineWidth = 5;
+  g.beginPath();
+  for (const [cx, cy] of [[0, 0], [N, 0], [0, N], [N, N]] as const) {
+    g.moveTo(cx - 18, cy);
+    g.lineTo(cx + 18, cy);
+    g.moveTo(cx, cy - 18);
+    g.lineTo(cx, cy + 18);
+  }
+  g.stroke();
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN), new THREE.MeshBasicMaterial({ map: repeating(c, SPAN, SPAN, maxAniso) }));
   floor.position.z = -0.001;
   floor.name = 'floor';
@@ -57,6 +115,97 @@ export function makeShadowCatcher(): THREE.Mesh {
   m.position.z = 0.0005;
   m.name = 'shadow-catcher';
   return m;
+}
+
+/** The bodies that get a soft contact shadow, with its radius (m) and strength at the floor, and how high the body's own origin sits above its lowest point. */
+export const CONTACT_BODIES: readonly { name: string; radius: number; strength: number; lift: number }[] = [
+  { name: 'robot/left_ankle_roll_link', radius: 0.17, strength: 0.7, lift: 0.03 },
+  { name: 'robot/right_ankle_roll_link', radius: 0.17, strength: 0.7, lift: 0.03 },
+  { name: 'robot/left_knee_link', radius: 0.12, strength: 0.3, lift: 0.04 },
+  { name: 'robot/right_knee_link', radius: 0.12, strength: 0.3, lift: 0.04 },
+  { name: 'robot/pelvis', radius: 0.2, strength: 0.34, lift: 0.1 },
+  { name: 'robot/torso_link', radius: 0.24, strength: 0.34, lift: 0.1 },
+  { name: 'robot/left_elbow_link', radius: 0.1, strength: 0.26, lift: 0.03 },
+  { name: 'robot/right_elbow_link', radius: 0.1, strength: 0.26, lift: 0.03 },
+  { name: 'robot/left_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04 },
+  { name: 'robot/right_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04 },
+];
+
+/**
+ * Soft blob shadows right under the robot's main bodies, growing and fading with their height above the floor. The shadow
+ * map gives the crisp cast shadow; these give the contact darkening it cannot (feet on the ground, a body lying down).
+ * One draw call: a quad per body, vertex alpha, a radial falloff texture.
+ */
+export class ContactShadows {
+  readonly object: THREE.Mesh;
+  private readonly pos: THREE.BufferAttribute;
+  private readonly col: THREE.BufferAttribute;
+
+  constructor(private readonly count: number) {
+    const [c, g] = canvas(128, 128);
+    const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    // smooth bell: dense in the middle, no visible edge
+    for (let i = 0; i <= 8; i++) {
+      const t = i / 8;
+      grad.addColorStop(t, `rgba(255,255,255,${(Math.pow(1 - t, 1.25) * Math.min(1, (1 - t) * 6)).toFixed(3)})`);
+    }
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 128, 128);
+    const map = new THREE.CanvasTexture(c);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const geo = new THREE.BufferGeometry();
+    this.pos = new THREE.BufferAttribute(new Float32Array(count * 4 * 3), 3);
+    this.col = new THREE.BufferAttribute(new Float32Array(count * 4), 1);
+    const uv = new Float32Array(count * 4 * 2);
+    const index: number[] = [];
+    for (let i = 0; i < count; i++) {
+      uv.set([0, 0, 1, 0, 1, 1, 0, 1], i * 8);
+      index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4, i * 4 + 2, i * 4 + 3);
+    }
+    geo.setAttribute('position', this.pos);
+    geo.setAttribute('alpha', this.col);
+    geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    geo.setIndex(index);
+    const mat = new THREE.ShaderMaterial({
+      uniforms: { map: { value: map } },
+      vertexShader: 'attribute float alpha; varying vec2 vUv; varying float vA; void main() { vUv = uv; vA = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+      fragmentShader: 'uniform sampler2D map; varying vec2 vUv; varying float vA; void main() { gl_FragColor = vec4(0.0, 0.0, 0.0, texture2D(map, vUv).a * vA); }',
+      transparent: true,
+      depthWrite: false,
+    });
+    this.object = new THREE.Mesh(geo, mat);
+    this.object.frustumCulled = false;
+    this.object.renderOrder = 1;
+    this.object.name = 'contact-shadows';
+    this.object.position.z = 0.0012;
+  }
+
+  /** `bodies`: world positions of the CONTACT_BODIES (same order), null for one that is hidden or missing. */
+  update(bodies: readonly (THREE.Vector3 | null)[]): void {
+    const p = this.pos.array as Float32Array;
+    const c = this.col.array as Float32Array;
+    for (let i = 0; i < this.count; i++) {
+      const spec = CONTACT_BODIES[i]!;
+      const b = bodies[i];
+      const h = b ? Math.max(0, b.z - spec.lift) : 99;
+      // fully there at the floor, gone at 0.5 m; wider as the body lifts (the shadow of a lit object softens)
+      const k = Math.max(0, 1 - h / 0.5);
+      const alpha = spec.strength * k * k;
+      const r = spec.radius * (1 + 1.2 * Math.min(h, 0.5));
+      const x = b ? b.x : 0;
+      const y = b ? b.y : 0;
+      if (alpha < 0.004) {
+        // nothing to see: collapse the quad (a rasterised empty triangle costs nothing)
+        p.fill(0, i * 12, i * 12 + 12);
+        c.fill(0, i * 4, i * 4 + 4);
+        continue;
+      }
+      p.set([x - r, y - r, 0, x + r, y - r, 0, x + r, y + r, 0, x - r, y + r, 0], i * 12);
+      c.set([alpha, alpha, alpha, alpha], i * 4);
+    }
+    this.pos.needsUpdate = true;
+    this.col.needsUpdate = true;
+  }
 }
 
 /** Yellow-and-black hazard tape along the far edge of the floor. `follow` pieces move with the robot in whole metres, `fixed` ones stay. */

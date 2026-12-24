@@ -9,6 +9,29 @@
     <!-- the game is always a white laboratory: it ignores the system dark mode on purpose -->
     <meta name="color-scheme" content="light" />
     <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="preload" href="./fonts/jetbrains-mono-latin-700.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./fonts/jetbrains-mono-latin-400.woff2" as="font" type="font/woff2" crossorigin />
+    <!-- Fonts and the loading screen live here (not in style.css) so they paint before any script has run. Font URLs are
+         relative to the page, so they work under a subpath. JetBrains Mono, SIL OFL 1.1: see public/fonts/OFL.txt. -->
+    <style>
+      @font-face { font-family: 'JetBrains Mono'; font-weight: 400; font-style: normal; font-display: swap; src: url(./fonts/jetbrains-mono-latin-400.woff2) format('woff2'); }
+      @font-face { font-family: 'JetBrains Mono'; font-weight: 700; font-style: normal; font-display: swap; src: url(./fonts/jetbrains-mono-latin-700.woff2) format('woff2'); }
+      html, body { margin: 0; background: #fff; }
+      #loading { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; background: #fff; color: #0a0a0a; font: 400 12px/1.5 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace; transition: opacity 0.14s cubic-bezier(0.23, 1, 0.32, 1); }
+      #loading.done { opacity: 0; pointer-events: none; }
+      #loading .ld { width: min(320px, calc(100vw - 48px)); }
+      #loading .ld-mark { display: flex; align-items: center; gap: 12px; font-weight: 700; font-size: 20px; letter-spacing: 0.16em; line-height: 1; white-space: nowrap; }
+      #loading .ld-mark i { flex: none; width: 20px; height: 20px; box-sizing: border-box; border: 2px solid #0a0a0a; background: #ffd100; }
+      #loading .ld-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 24px 0 12px; }
+      #loading .ld-bar i { height: 8px; border: 2px solid #0a0a0a; box-sizing: border-box; background: #fff; }
+      #loading .ld-bar i.on { background: #0a0a0a; }
+      #loading .ld-bar i.now { background: #ffd100; animation: ld-blink 0.9s steps(1, end) infinite; }
+      @keyframes ld-blink { 50% { background: #fff; } }
+      #loading .ld-stage { margin: 0; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; font-size: 12px; }
+      #loading .ld-line { margin: 4px 0 0; color: #595959; font-size: 12px; }
+      #loading.error .ld-stage { white-space: pre-wrap; text-transform: none; letter-spacing: 0; }
+      @media (prefers-reduced-motion: reduce) { #loading, #loading .ld-bar i { animation: none !important; transition: none !important; } }
+    </style>
   </head>
   <body>
     <main>
@@ -21,38 +44,92 @@
       <div id="top">
         <div id="hud" role="group" aria-label="Round status" aria-live="off">
           <div class="title">Trial <span id="trial">1</span></div>
-          <div class="row"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
-          <div class="row"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small><span class="max">/ 20 </span>s</small></span></div>
-          <div class="row"><span class="k">Actions</span><span class="v" id="pips" role="img" aria-label="3 interventions left"></span></div>
+          <div class="row r-impulse"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
+          <div class="row r-time"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small><span class="max">/ 20 </span>s</small></span></div>
+          <div class="ruler" aria-hidden="true">
+            <div class="track"><i id="time-bar"></i></div>
+            <svg viewBox="-1 0 202 7" preserveAspectRatio="none" focusable="false"><path d="M0 0V4M10 0V4M20 0V4M30 0V4M40 0V4M50 0V7M60 0V4M70 0V4M80 0V4M90 0V4M100 0V7M110 0V4M120 0V4M130 0V4M140 0V4M150 0V7M160 0V4M170 0V4M180 0V4M190 0V4M200 0V7" /></svg>
+          </div>
+          <div class="row r-act"><span class="k">Actions</span><span class="v" id="pips" role="img" aria-label="3 interventions left"></span></div>
         </div>
         <div id="challenge" hidden role="status"></div>
         <div id="sound" role="group" aria-label="Sound">
-          <button id="music-mode" type="button" aria-label="Music: classical. Switch to laboratory ambience.">Music: Classical</button>
-          <button id="mute" type="button" aria-pressed="false" aria-label="Sound: on">Sound: on</button>
+          <button id="music-mode" type="button" class="seg" data-mode="classical" data-tip="Music" aria-label="Music: classical. Switch to laboratory ambience."><span class="opt on" data-l="Classical"></span><span class="opt" data-l="Lab"></span></button>
+          <button id="mute" type="button" class="ibtn" data-tip="Sound on" aria-pressed="false" aria-label="Sound: on"></button>
         </div>
       </div>
       <div id="dock">
         <div id="kb" aria-live="polite" hidden></div>
-        <div id="hint" aria-live="polite" hidden>Drag from the robot to push it</div>
+        <div id="hint" aria-live="polite" hidden><span class="pict" aria-hidden="true"></span><span id="hint-text">Drag from the robot to push it</span></div>
         <div id="items" role="group" aria-label="Choose an intervention. Keys 1 to 9." aria-describedby="help"></div>
       </div>
       <div id="result" hidden role="group" aria-labelledby="r-trial">
-        <div class="head"><span id="r-trial">Trial 1</span><span>Result</span></div>
+        <div class="head"><span class="ttl"><span id="r-trial">Trial 1</span><span class="sep" aria-hidden="true"> · </span><span>Result</span></span><span id="r-outcome" class="tag"></span></div>
         <div class="body">
-          <p class="line" id="r-line"></p>
-          <p class="score"><b id="r-score">0.0</b><span>N·s used. Lower is better.</span></p>
+          <p class="k">Observations</p>
+          <ol class="line" id="r-line" role="list"></ol>
+          <div class="score">
+            <div class="fig"><b id="r-score">0.0</b><span class="unit">N·s used</span></div>
+            <p class="rule">Lower is better.</p>
+            <p id="r-best" class="best"></p>
+          </div>
         </div>
         <div class="actions">
-          <button id="again" type="button">Again</button>
-          <button id="challenge-btn" type="button" class="secondary">Challenge a friend</button>
-          <button id="video-btn" type="button" class="secondary" hidden>Save video</button>
+          <button id="again" type="button"><span class="lbl">Again</span><kbd aria-hidden="true">R</kbd></button>
+          <button id="challenge-btn" type="button" class="secondary"><span class="lbl">Challenge a friend</span></button>
+          <button id="video-btn" type="button" class="secondary" hidden><span class="lbl">Save video</span></button>
         </div>
         <p id="share-status" role="status"></p>
+        <div id="share-progress" class="bar" hidden aria-hidden="true"><i></i></div>
         <input id="share-link" type="text" readonly hidden aria-label="Challenge link" />
       </div>
       <!-- read out once when a round ends; the visible result panel is not a live region, so its buttons stay silent -->
       <div id="announce" class="sr-only" role="status"></div>
-      <div id="loading" role="status" style="position:fixed;inset:0;z-index:10;display:grid;place-items:center;font:700 14px ui-monospace,Menlo,monospace;letter-spacing:.1em;background:#fff;color:#0a0a0a">LOADING SIMULATION</div>
+      <!-- placed after the item bar so the Tab order stays: sound, items, About; CSS puts it beside the sound buttons -->
+      <button id="about" type="button" class="ibtn" data-tip="About" aria-haspopup="dialog" aria-label="About this game"></button>
+      <dialog id="about-panel" aria-labelledby="about-title">
+        <div class="sheet">
+          <div class="head"><h2 id="about-title">About</h2><button id="about-close" type="button" class="x" aria-label="Close"></button></div>
+          <div class="body">
+            <section>
+              <h3>What this is</h3>
+              <p>A walking humanoid robot, driven by a trained neural network inside a physics simulation. Knock it over with as little force as you can.</p>
+            </section>
+            <section>
+              <h3>How to play</h3>
+              <ol>
+                <li>Choose an intervention. Keys 1 to 9 work too.</li>
+                <li>Apply it with a drag or a tap, as the strip above the bar says.</li>
+                <li>You have three interventions and twenty seconds.</li>
+                <li>The score is the impulse used, in N·s. Lower is better.</li>
+              </ol>
+            </section>
+            <section>
+              <h3>Privacy</h3>
+              <p>No analytics, no cookies, no accounts. Challenge links live in the URL.</p>
+            </section>
+            <section>
+              <h3>Simulation</h3>
+              <p>This is a simulation made for entertainment. It says nothing about how safe any real robot is. Do not try any of it on one.</p>
+            </section>
+            <section>
+              <h3>Credits</h3>
+              <p>Physics: MuJoCo. Policy runtime: ONNX Runtime Web. Rendering: three.js. Robot model: G1, BSD-3-Clause. Type: JetBrains Mono, SIL OFL 1.1. Full licences are listed in THIRD_PARTY_NOTICES.md in the repository.</p>
+            </section>
+            <p class="fine">Unofficial project. Not affiliated with or endorsed by Unitree.</p>
+            <p class="fine">A personal project by Petr Mrázek.</p>
+            <div class="find" id="about-links" hidden><h3>Find me</h3><ul></ul></div>
+          </div>
+        </div>
+      </dialog>
+      <div id="loading" role="status">
+        <div class="ld">
+          <div class="ld-mark"><i></i><span>BREAK THE ROBOT</span></div>
+          <div class="ld-bar" aria-hidden="true"><i class="now"></i><i></i><i></i></div>
+          <p class="ld-stage" id="loading-stage">Loading physics</p>
+          <p class="ld-line">Subject is being calibrated.</p>
+        </div>
+      </div>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

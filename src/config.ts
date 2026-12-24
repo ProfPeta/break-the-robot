@@ -5,6 +5,12 @@ export const config = {
   /** Set after publishing (Phase 9). While empty, no URL is shown anywhere. */
   publicUrl: '',
   author: 'Petr Mrázek',
+  /** Author's public profiles, shown in the About panel. An empty url is not shown. */
+  links: [
+    { name: 'Instagram', handle: '@mrazekpetr_', url: 'https://www.instagram.com/mrazekpetr_/' },
+    { name: 'X', handle: '@PetaProf', url: 'https://x.com/PetaProf' },
+    { name: 'LinkedIn', handle: 'petr-mrazek', url: 'https://www.linkedin.com/in/petr-mrazek' },
+  ],
   version: '0.1.0',
   colors: {
     accent: '#FFD100',

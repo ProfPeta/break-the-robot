@@ -20,7 +20,7 @@ from. It is not part of this game's name, logo or branding.
 | Unitree G1 robot model (`g1_sim.xml`, `g1_visual.*`) | upstream commit `1425b15`; meshes identical to MuJoCo Menagerie `unitree_g1` | BSD-3-Clause (meshes, MuJoCo Menagerie); Apache-2.0 (mjlab model description) | HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics") | yes (`model/g1_sim.xml`, `model/g1_visual.json`, `model/g1_visual.bin`) |
 | Music scores and synthesizer | n/a | Our own code (Apache-2.0); compositions are public domain | Petr Mrázek (code); composers (works) | yes (as code, no audio file) |
 | Sound effects | n/a | Our own synthesizer code (Apache-2.0) | Petr Mrázek | yes (as code, no audio file) |
-| Fonts | n/a | none shipped (system monospace stack) | n/a | no |
+| JetBrains Mono (Latin subset, regular and bold) | 5.3.1 (via `@fontsource/jetbrains-mono`) | SIL OFL 1.1 | The JetBrains Mono Project Authors | yes (`fonts/jetbrains-mono-latin-*.woff2`, `fonts/OFL.txt`) |
 | Build and test tools (Vite, TypeScript, Vitest, Playwright, ffmpeg-static, ...) | see `package.json` | various, mostly MIT | various | no (not part of the output) |
 
 Not shipped, and not used: the LAFAN1 dance clip and the dance scene (see "Explicit exclusions" below).
@@ -155,7 +155,7 @@ THE SOFTWARE.
   ("the G1 model is Unitree's, BSD-3-Clause"). The `unitree_rl_mjlab` checkout has no license file beside the G1 XML and STL files itself.
   The mjlab description of the model is Apache-2.0 as part of that repository (see the policy entry).
 - **Copyright holder:** HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics").
-- **Changes by us:** simplification of the meshes (decimation, quantization), removal of the logo plate, removal of visuals from the physics model, additions listed above.
+- **Changes by us:** simplification of the meshes (decimation, quantization, smoothing of the surface and its normals), splitting of each mesh into its separate shells with a material per shell, baked ambient-occlusion values, one added synthetic ellipsoid (the dark visor in the helmet's empty face opening), removal of the logo plate, removal of visuals from the physics model, additions listed above.
   The names of the copyright holder and its contributors are not used to promote this project (BSD-3-Clause clause 3).
 
 Text of the BSD-3-Clause license as published with the model:
@@ -213,8 +213,109 @@ No recorded sample is used.
 
 ## Fonts
 
-None are shipped. The interface uses the system monospace stack `ui-monospace, 'SF Mono', Menlo, Consolas, monospace` (`src/ui/style.css`);
-no web font is requested and no file is loaded from another site.
+**JetBrains Mono** (regular 400 and bold 700, Latin subset, WOFF2, 21 kB each) is shipped in `public/fonts/` and loaded from the same origin with
+`font-display: swap` (`index.html`). Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
+Licensed under the SIL Open Font License, Version 1.1. The files are the Latin subsets from the npm package `@fontsource/jetbrains-mono` 5.3.1
+(a development dependency, not part of the build output), unmodified. The licence text below was compared with `OFL.txt` in the official
+JetBrains Mono repository (identical apart from trailing whitespace; the font declares no Reserved Font Name) and is also kept next to the
+fonts as `public/fonts/OFL.txt`, so it is part of the published site. The system monospace stack is the fallback while the font loads.
+No font is requested from another site.
+
+```
+Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+
+This Font Software is licensed under the SIL Open Font License, Version 1.1.
+This license is copied below, and is also available with a FAQ at:
+https://openfontlicense.org
+
+
+-----------------------------------------------------------
+SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
+-----------------------------------------------------------
+
+PREAMBLE
+The goals of the Open Font License (OFL) are to stimulate worldwide
+development of collaborative font projects, to support the font creation
+efforts of academic and linguistic communities, and to provide a free and
+open framework in which fonts may be shared and improved in partnership
+with others.
+
+The OFL allows the licensed fonts to be used, studied, modified and
+redistributed freely as long as they are not sold by themselves. The
+fonts, including any derivative works, can be bundled, embedded, 
+redistributed and/or sold with any software provided that any reserved
+names are not used by derivative works. The fonts and derivatives,
+however, cannot be released under any other type of license. The
+requirement for fonts to remain under this license does not apply
+to any document created using the fonts or their derivatives.
+
+DEFINITIONS
+"Font Software" refers to the set of files released by the Copyright
+Holder(s) under this license and clearly marked as such. This may
+include source files, build scripts and documentation.
+
+"Reserved Font Name" refers to any names specified as such after the
+copyright statement(s).
+
+"Original Version" refers to the collection of Font Software components as
+distributed by the Copyright Holder(s).
+
+"Modified Version" refers to any derivative made by adding to, deleting,
+or substituting -- in part or in whole -- any of the components of the
+Original Version, by changing formats or by porting the Font Software to a
+new environment.
+
+"Author" refers to any designer, engineer, programmer, technical
+writer or other person who contributed to the Font Software.
+
+PERMISSION & CONDITIONS
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of the Font Software, to use, study, copy, merge, embed, modify,
+redistribute, and sell modified and unmodified copies of the Font
+Software, subject to the following conditions:
+
+1) Neither the Font Software nor any of its individual components,
+in Original or Modified Versions, may be sold by itself.
+
+2) Original or Modified Versions of the Font Software may be bundled,
+redistributed and/or sold with any software, provided that each copy
+contains the above copyright notice and this license. These can be
+included either as stand-alone text files, human-readable headers or
+in the appropriate machine-readable metadata fields within text or
+binary files as long as those fields can be easily viewed by the user.
+
+3) No Modified Version of the Font Software may use the Reserved Font
+Name(s) unless explicit written permission is granted by the corresponding
+Copyright Holder. This restriction only applies to the primary font name as
+presented to the users.
+
+4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font
+Software shall not be used to promote, endorse or advertise any
+Modified Version, except to acknowledge the contribution(s) of the
+Copyright Holder(s) and the Author(s) or with their explicit written
+permission.
+
+5) The Font Software, modified or unmodified, in part or in whole,
+must be distributed entirely under this license, and must not be
+distributed under any other license. The requirement for fonts to
+remain under this license does not apply to any document created
+using the Font Software.
+
+TERMINATION
+This license becomes null and void if any of the above conditions are
+not met.
+
+DISCLAIMER
+THE FONT SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT
+OF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,
+INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
+DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
+OTHER DEALINGS IN THE FONT SOFTWARE.
+```
 
 ## Build and test tooling (not shipped)
 

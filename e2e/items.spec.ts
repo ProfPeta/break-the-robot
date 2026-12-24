@@ -92,7 +92,7 @@ test('push: drag from the robot', async ({ page }) => {
 test('wind: drag anywhere gives a direction', async ({ page }) => {
   await open(page, `seed=2&${SLOW}`);
   await select(page, 'wind', /Drag anywhere/);
-  await drag(page, { x: 500, y: 650 }, 200, 0); // not on the robot, towards screen right = +x
+  await drag(page, { x: 300, y: 420 }, 200, 0); // open scene (not on the robot, the HUD or the dock), towards screen right = +x
   const i = await expectOne(page, 'wind', config.items.wind.cost);
   expect(i.dir[0]).toBeGreaterThan(0.9);
   expect(Math.hypot(...(i.dir as number[]))).toBeCloseTo(1, 2);

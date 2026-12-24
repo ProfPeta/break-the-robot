@@ -16,7 +16,8 @@ import { createMusic } from './audio/music';
 import { ANGLE_STEP, LEVEL_STEP, describeLevel, keyboardIntervention } from './game/keyboard';
 import type { RoundRecord } from './game/record';
 import { applyPrefs, getPrefs, setMusicMode, setMutedPref } from './audio/prefs';
-import { loadSim } from './loadSim';
+import { loadSim, type LoadStage } from './loadSim';
+import { GESTURE_ICON, ITEM_ICON, UI_ICON, icon } from './ui/icons';
 import { Viewer } from './render/viewer';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -37,6 +38,55 @@ const HINT: Record<(typeof ITEM_GESTURE)[ItemId], string> = {
   'tap-floor': 'Tap the floor ahead of the robot',
   'drag-floor': 'Press where it starts, drag where it drives',
   'drag-aim': 'Press on the target, drag the way it should fly',
+};
+
+/** Best fell score of this browser session (sessionStorage only: gone when the tab closes, never sent anywhere). */
+const BEST_KEY = 'btr.best';
+const readBest = (): number | null => {
+  try {
+    const v = Number(sessionStorage.getItem(BEST_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null; // storage blocked: the line just starts empty every round
+  }
+};
+const writeBest = (v: number) => {
+  try {
+    sessionStorage.setItem(BEST_KEY, String(v));
+  } catch {
+    /* ignore */
+  }
+};
+
+/** Puts a line icon in front of the label of a result button. */
+const withIcon = (btn: HTMLElement, inner: string) => btn.prepend(icon(inner, 20));
+const setLabel = (btn: HTMLElement, text: string) => {
+  const lbl = btn.querySelector('.lbl');
+  if (lbl) lbl.textContent = text;
+  else btn.textContent = text;
+};
+
+/** Loading screen: three segments that fill as the real steps finish, and the name of the step still running. */
+const STAGES: { id: LoadStage; text: string }[] = [
+  { id: 'physics', text: 'Loading physics' },
+  { id: 'policy', text: 'Loading policy' },
+  { id: 'model', text: 'Loading model' },
+];
+const loadingProgress = () => {
+  const done = new Set<LoadStage>();
+  const segs = document.querySelectorAll<HTMLElement>('#loading .ld-bar i');
+  const text = document.getElementById('loading-stage');
+  const paint = () => {
+    const next = STAGES.findIndex((s) => !done.has(s.id));
+    segs.forEach((el, i) => {
+      el.className = done.has(STAGES[i]!.id) ? 'on' : i === next ? 'now' : '';
+    });
+    if (text) text.textContent = next < 0 ? 'Preparing subject' : STAGES[next]!.text;
+  };
+  return (stage: LoadStage) => {
+    done.add(stage);
+    paint();
+  };
 };
 
 const kindOf = (i: Intervention): ItemKind => (i.kind === 'place' || i.kind === 'throw' ? i.item : i.kind);
@@ -61,7 +111,7 @@ async function main() {
   const params = new URLSearchParams(location.search);
   const fixedSeed = params.has('seed') ? Number(params.get('seed')) >>> 0 : null;
   const speed = Math.max(0.1, Math.min(20, Number(params.get('speed') ?? 1)));
-  const sim = await loadSim();
+  const sim = await loadSim(loadingProgress());
   const round = new Round(sim);
   const viewer = new Viewer($('app'), sim);
   viewer.renderer.domElement.setAttribute('role', 'img');
@@ -75,18 +125,25 @@ async function main() {
   const kb = { angle: 0, level: 0.5, touched: false };
   let started = false;
   let item: ItemId = 'push';
+  /** The challenge ticket: a stub and a message; an unusable link is a quiet notice with the message only. */
+  function banner(kind: 'ticket' | 'notice', tag: string | null, msg: string) {
+    const el = $('challenge');
+    el.className = kind === 'notice' ? 'notice' : '';
+    const parts: HTMLElement[] = [];
+    if (tag) parts.push(Object.assign(document.createElement('span'), { className: 'tag', textContent: tag }));
+    parts.push(Object.assign(document.createElement('span'), { className: 'msg', textContent: msg }));
+    el.replaceChildren(...(tag ? [parts[0]!, document.createTextNode(' '), parts[1]!] : parts));
+    el.hidden = false;
+  }
   // Challenge from the URL: same seed, and the challenger's score to beat (found by replaying their inputs).
   let challenge: { seed: number; target: number | null } | null = null;
   const parsed = challengeFromHash(location.hash);
   if (parsed && !parsed.ok) {
-    $('challenge').hidden = false;
-    $('challenge').textContent = `This challenge link cannot be used. ${parsed.reason}`;
+    banner('notice', null, `This challenge link cannot be used. ${parsed.reason}`);
   } else if (parsed?.ok) {
     const r = await replay(sim, parsed.value);
     challenge = { seed: parsed.value.seed, target: r.round.status === 'fell' ? r.round.impulse : null };
-    $('challenge').hidden = false;
-    $('challenge').textContent =
-      challenge.target === null ? 'Challenge. The previous subject remained upright. Do better.' : `Challenge. Beat ${challenge.target.toFixed(1)} N·s.`;
+    banner('ticket', 'Challenge', challenge.target === null ? 'The previous subject remained upright. Do better.' : `Beat ${challenge.target.toFixed(1)} N·s.`);
   }
 
   // Pose history of the live round, for the slow-motion replay of the fall (no re-simulation needed).
@@ -94,6 +151,11 @@ async function main() {
   const snapPoses = () => history.push(sim.bodyPoses(new Float64Array(7 * sim.bodyCount)));
   const framePoses = (f: Float64Array) => ({ bodyPoses: (out: Float64Array) => (out.set(f), out) }) as unknown as Sim;
   const REPLAY_SLOW = 0.25;
+  /** Rewind speed (x real time), and the pauses at the start and end of the slow part, in slow-motion ticks. */
+  const REWIND_SPEED = 6;
+  const REPLAY_LEAD = 4;
+  const REPLAY_HOLD = 12;
+  let rewindPos = -1;
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let replayT = 0;
   let replayI = -1;
@@ -118,12 +180,20 @@ async function main() {
   });
   const modeBtn = $<HTMLButtonElement>('music-mode');
   const muteBtn = $<HTMLButtonElement>('mute');
+  // icons: a note in the segmented music switch, a speaker (with a cross when muted) on the sound toggle
+  modeBtn.prepend(icon(UI_ICON.note, 20));
+  $('about').append(icon(UI_ICON.info, 24));
+  const opts = modeBtn.querySelectorAll<HTMLElement>('.opt');
   const syncSound = () => {
     const p = getPrefs();
-    modeBtn.textContent = p.mode === 'classical' ? 'Music: Classical' : 'Music: Lab';
+    modeBtn.dataset.mode = p.mode;
+    opts[0]!.classList.toggle('on', p.mode === 'classical');
+    opts[1]!.classList.toggle('on', p.mode !== 'classical');
+    modeBtn.dataset.tip = p.mode === 'classical' ? 'Music: classical' : 'Music: lab';
     modeBtn.setAttribute('aria-label', p.mode === 'classical' ? 'Music: classical. Switch to laboratory ambience.' : 'Music: laboratory ambience. Switch to classical.');
     const sound = p.muted ? 'Sound: off' : 'Sound: on';
-    muteBtn.textContent = sound;
+    muteBtn.dataset.tip = p.muted ? 'Sound off' : 'Sound on';
+    muteBtn.replaceChildren(icon(p.muted ? UI_ICON.speakerOff : UI_ICON.speakerOn, 24));
     muteBtn.setAttribute('aria-label', sound);
     muteBtn.setAttribute('aria-pressed', String(!p.muted));
   };
@@ -136,6 +206,37 @@ async function main() {
     syncSound();
   });
   syncSound();
+
+  // icons of the result buttons, and the About panel (a <dialog>: Esc closes it, Tab stays inside, focus returns to its button)
+  withIcon($('again'), UI_ICON.again);
+  withIcon($('challenge-btn'), UI_ICON.link);
+  withIcon($('video-btn'), UI_ICON.film);
+  $('about-close').append(icon(UI_ICON.close, 24));
+  // "Find me": plain links built from config.links; an entry with no url (or not https) is skipped
+  const links = config.links.filter((l) => /^https:\/\//.test(l.url));
+  if (links.length) {
+    $('about-links').querySelector('ul')!.replaceChildren(
+      ...links.map((l) => {
+        const a = Object.assign(document.createElement('a'), { href: l.url, target: '_blank', rel: 'noopener noreferrer' });
+        a.append(Object.assign(document.createElement('span'), { className: 'n', textContent: l.name }));
+        if (l.handle) a.append(' ', Object.assign(document.createElement('span'), { className: 'h', textContent: l.handle }));
+        const li = document.createElement('li');
+        li.append(a);
+        return li;
+      }),
+    );
+    $('about-links').hidden = false;
+  }
+  const aboutPanel = $<HTMLDialogElement>('about-panel');
+  const aboutBtn = $('about');
+  aboutBtn.addEventListener('click', () => {
+    if (!aboutPanel.open) aboutPanel.showModal();
+  });
+  $('about-close').addEventListener('click', () => aboutPanel.close());
+  aboutPanel.addEventListener('click', (e) => {
+    if (e.target === aboutPanel) aboutPanel.close(); // a click on the backdrop
+  });
+  aboutPanel.addEventListener('close', () => aboutBtn.focus({ preventScroll: true }));
 
   // item bar
   const bar = $('items');
@@ -162,7 +263,7 @@ async function main() {
     const cost = document.createElement('span');
     cost.className = 'cost';
     cost.textContent = costText(id);
-    b.append(key, name, cost);
+    b.append(key, icon(ITEM_ICON[id], 24), name, cost);
     b.addEventListener('click', (e) => {
       selectItem(id);
       if (e.detail === 0) kbShow(); // chosen from the keyboard: show the arrow-key help
@@ -173,7 +274,9 @@ async function main() {
   function selectItem(id: ItemId) {
     item = id;
     for (const [k, b] of buttons) b.setAttribute('aria-pressed', String(k === id));
-    $('hint').textContent = HINT[ITEM_GESTURE[id]];
+    const g = ITEM_GESTURE[id];
+    $('hint-text').textContent = HINT[g];
+    $('hint').querySelector('.pict')!.replaceChildren(icon(GESTURE_ICON[g], 28, 32));
     if (kb.touched) kbShow();
   }
   const syncBar = () => {
@@ -186,20 +289,17 @@ async function main() {
     const result = $('result');
     const topBox = $('top').getBoundingClientRect();
     const phone = matchMedia('(max-width: 640px) and (min-height: 501px)').matches;
-    const side = matchMedia('(max-height: 500px) and (min-width: 561px)').matches;
-    // the result panel may not grow into the top cluster (beside the robot it only has to clear the sound buttons)
-    const reserve = side ? $('sound').getBoundingClientRect().bottom : topBox.bottom;
+    // the result slip stands at the right (everywhere but on a phone, where it sits at the bottom): it only has to clear the sound buttons
+    const reserve = phone ? topBox.bottom : $('sound').getBoundingClientRect().bottom;
     document.documentElement.style.setProperty('--top-reserve', `${Math.ceil(reserve + 8)}px`);
     const ins = { top: phone ? topBox.bottom + 6 : 0, right: 0, bottom: 0, left: 0 };
     if (!result.hidden) {
       const r = result.getBoundingClientRect();
-      if (side) {
-        // short landscape screen: the panel stands at the right, the robot is centred in what is left
+      if (!phone) {
+        // the slip stands at the right: the robot (and the slow-motion replay of the fall) is centred in what is left
         ins.right = innerWidth - r.left + 8;
       } else {
         ins.bottom = innerHeight - r.top + 8;
-        // a standing robot in the free band must not reach under the sound buttons
-        if (!phone) ins.top = $('sound').getBoundingClientRect().bottom + 6;
       }
     } else if (!dock.hidden) ins.bottom = dock.offsetHeight;
     viewer.setInsets(ins);
@@ -295,11 +395,19 @@ async function main() {
     lastLines = lines;
     lastRecord = recordOf(round, sim);
     videoReady = null;
-    $('video-btn').textContent = 'Save video';
+    setLabel($('video-btn'), 'Save video');
     $<HTMLButtonElement>('video-btn').disabled = false;
+    $('share-progress').hidden = true;
     $('video-btn').hidden = !(typeof MediaRecorder !== 'undefined' && 'captureStream' in HTMLCanvasElement.prototype);
     $('r-trial').textContent = trialHeading(trial);
-    $('r-line').replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
+    // numbered observations; the last of the protocol lines is the verdict and is marked
+    const li = (text: string, cls = '') => {
+      const el = document.createElement('li');
+      if (cls) el.className = cls;
+      el.append(Object.assign(document.createElement('span'), { className: 't', textContent: text }));
+      return el;
+    };
+    $('r-line').replaceChildren(...lines.map((l, i) => li(l, i === lines.length - 1 ? 'verdict' : '')));
     if (challenge) {
       const mine = round.impulse;
       const note =
@@ -308,17 +416,41 @@ async function main() {
         : mine < challenge.target ? `Challenge beaten by ${(challenge.target - mine).toFixed(1)} N·s.`
         : mine === challenge.target ? 'Challenge tied. The result is the same to one decimal.'
         : `Challenge not beaten. ${(mine - challenge.target).toFixed(1)} N·s over.`;
-      $('r-line').append(Object.assign(document.createElement('span'), { textContent: note }));
+      $('r-line').append(li(note, 'note'));
     }
     $('r-score').textContent = round.impulse.toFixed(1);
-    $('result').hidden = false;
+    const outcome = $('r-outcome');
+    outcome.textContent = fell ? 'Subject down' : 'Subject upright';
+    outcome.className = fell ? 'tag down' : 'tag';
+    // best of the fell rounds this session, kept in sessionStorage only
+    const prevBest = readBest();
+    const isBest = fell && (prevBest === null || round.impulse < prevBest);
+    if (isBest) writeBest(round.impulse);
+    const best = isBest ? round.impulse : prevBest;
+    const bestLine = best === null ? 'Best this session: none yet.' : `Best this session: ${best.toFixed(1)} N·s.`;
+    const bestBox = $('r-best');
+    bestBox.replaceChildren(
+      Object.assign(document.createElement('span'), { className: 'bk', textContent: 'Best this session: ' }),
+      Object.assign(document.createElement('span'), { className: 'bv', textContent: best === null ? 'none yet' : `${best.toFixed(1)} N·s` }),
+    );
+    if (isBest) bestBox.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'New best' }));
+    const resultEl = $('result');
+    resultEl.hidden = false;
+    if (typeof CSSStartingStyleRule === 'undefined' && !reduceMotion.matches) {
+      // no @starting-style (older Firefox and Safari): hold the first frame with .pre, then let the CSS transition run
+      resultEl.classList.add('pre');
+      resultEl.getBoundingClientRect();
+      requestAnimationFrame(() => resultEl.classList.remove('pre'));
+    }
     $('dock').hidden = true;
     document.body.classList.add('is-result');
     viewer.setLookAhead(false);
     layout();
+    $('r-line').scrollTop = $('r-line').scrollHeight; // a long report scrolls inside the slip: keep the verdict (the last line) in view
+    setTimeout(layout, 240); // measure again once the entrance transition (scale 0.95 to 1) has finished
     // the panel itself is silent; this is the one announcement of the outcome
     const spoken = Array.from($('r-line').children, (c) => c.textContent).join(' ');
-    $('announce').textContent = `${trialHeading(trial)}. ${spoken} ${round.impulse.toFixed(1)} newton-seconds used. Lower is better.`;
+    $('announce').textContent = `${trialHeading(trial)}. ${spoken} ${round.impulse.toFixed(1)} newton-seconds used. Lower is better. ${bestLine}`;
     $<HTMLButtonElement>('again').focus({ preventScroll: true });
   };
 
@@ -359,18 +491,25 @@ async function main() {
     btn.disabled = true;
     $<HTMLButtonElement>('again').disabled = true;
     status.textContent = 'Rendering video. Keep this tab visible.';
+    const prog = $('share-progress');
+    prog.style.setProperty('--p', '0');
+    prog.hidden = false;
     const res = await v.exportReplayVideo({
       record: lastRecord,
       sim,
       caption: { trial: trialHeading(trial), score: `${round.impulse.toFixed(1)} N·s`, lines: lastLines },
-      onProgress: (p: number) => (status.textContent = `Rendering video. ${Math.round(p * 100)}%`),
+      onProgress: (p: number) => {
+        status.textContent = `Rendering video. ${Math.round(p * 100)}%`;
+        prog.style.setProperty('--p', String(Math.max(0, Math.min(1, p))));
+      },
     });
+    prog.hidden = true;
     exporting = false;
     btn.disabled = false;
     $<HTMLButtonElement>('again').disabled = false;
     if (res.ok) {
       videoReady = { blob: res.blob, filename: res.filename };
-      btn.textContent = 'Save video (ready)';
+      setLabel(btn, 'Save video (ready)');
       status.textContent = `Video ready, ${(res.blob.size / 1e6).toFixed(1)} MB. Press the button again to save it.`;
     } else {
       status.textContent = res.error.code === 'aborted' ? '' : `Video not available. ${res.error.message}`;
@@ -394,8 +533,8 @@ async function main() {
   };
   $('again').addEventListener('click', again);
   addEventListener('keydown', (e) => {
-    // typing in the share-link field is not game input
-    if ((e.target as HTMLElement | null)?.tagName === 'INPUT') return;
+    // typing in the share-link field, or reading the About panel, is not game input
+    if ((e.target as HTMLElement | null)?.tagName === 'INPUT' || aboutPanel.open) return;
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key >= '1' && e.key <= '9') {
       const id = ITEM_ORDER[Number(e.key) - 1];
       if (id && round.canAct && !shownResult) selectItem(id);
@@ -437,6 +576,7 @@ async function main() {
     }
   });
 
+  const timeBar = $('time-bar');
   const dt = 1 / config.sim.policyHz;
   /** Longest a frame may spend stepping the sim, in ms. Past it the clock falls behind instead of the page freezing. */
   const STEP_BUDGET_MS = 28;
@@ -477,31 +617,52 @@ async function main() {
     }
     if (round.finished) acc = 0;
     if (round.finished && shownResult && round.status === 'fell' && history.length > 2 && !reduceMotion.matches) {
-      // slow-motion loop of the fall behind the result panel
+      // Slow-motion loop of the fall behind the result panel. It never cuts: the recording is first wound back
+      // from where the round ended (a quick rewind), then plays slowly, holds on the end and winds back again.
       const [a, b] = replayRange();
-      replayT += ((now - lastFrame) / 1000) * config.sim.policyHz * REPLAY_SLOW;
-      if (a + replayT > b + 12) {
+      const secs = Math.min(0.1, (now - lastFrame) / 1000);
+      if (replayI < 0) {
+        rewindPos = history.length - 1;
         replayT = 0;
-        replayI = -1;
+        replayI = 0;
       }
-      const t = Math.min(a + replayT, b);
-      const i = Math.min(Math.floor(t), b - 1);
-      if (i !== replayI) {
-        if (replayI < 0) viewer.reset(framePoses(history[i]!));
-        else viewer.push(framePoses(history[i]!));
-        viewer.push(framePoses(history[i + 1]!));
-        replayI = i;
+      let pos: number;
+      if (rewindPos >= 0) {
+        rewindPos -= secs * config.sim.policyHz * REWIND_SPEED;
+        if (rewindPos <= a) {
+          rewindPos = -1;
+          replayT = -REPLAY_LEAD;
+          pos = a;
+        } else pos = rewindPos;
+      } else {
+        replayT += secs * config.sim.policyHz * REPLAY_SLOW;
+        if (a + replayT > b + REPLAY_HOLD) {
+          rewindPos = b;
+          replayT = 0;
+        }
+        pos = Math.min(a + Math.max(0, replayT), b);
       }
-      viewer.draw(Math.min(t - i, 0.999));
+      const i = Math.max(0, Math.min(Math.floor(pos), history.length - 2));
+      viewer.push(framePoses(history[i]!));
+      viewer.push(framePoses(history[i + 1]!));
+      viewer.draw(Math.min(pos - i, 0.999));
     } else viewer.draw(round.finished ? 1 : acc / dt);
     lastFrame = now;
     $('impulse').textContent = round.impulse.toFixed(1);
-    $('time').textContent = Math.min(round.seconds, config.round.seconds).toFixed(1);
+    const shownTime = Math.min(round.seconds, config.round.seconds);
+    $('time').textContent = shownTime.toFixed(1);
+    timeBar.style.setProperty('--p', (shownTime / config.round.seconds).toFixed(4));
     syncBar();
     if (round.finished && !shownResult) showResult();
   };
 
-  $('loading').remove();
+  // fade the loading screen out quickly, then take it away (no fade under reduced motion)
+  const loading = $('loading');
+  if (reduceMotion.matches) loading.remove();
+  else {
+    loading.classList.add('done');
+    setTimeout(() => loading.remove(), 180);
+  }
   start();
   requestAnimationFrame(frame);
 
@@ -551,6 +712,10 @@ async function main() {
 
 main().catch((e) => {
   const el = document.getElementById('loading');
-  if (el) el.textContent = `ERROR ${e instanceof Error ? e.message : String(e)}`;
+  const msg = `ERROR ${e instanceof Error ? e.message : String(e)}`;
+  const stage = document.getElementById('loading-stage');
+  if (stage) stage.textContent = msg;
+  else if (el) el.textContent = msg;
+  el?.classList.add('error');
   console.error(e);
 });

@@ -32,7 +32,8 @@ const pageFn = () => {
     if (!el.checkVisibility?.({ checkOpacity: false, checkVisibilityCSS: true })) continue;
     const text = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim()).map((n) => n.textContent.trim()).join(' ');
     const isInput = el.tagName === 'INPUT' && el.value;
-    if (!text && !isInput) continue;
+    const drawn = el.dataset?.l; // text drawn by ::before (the segmented music switch)
+    if (!text && !isInput && !drawn) continue;
     if (el.closest('.sr-only, [hidden], #loading')) continue;
     if (el.closest('button:disabled')) continue; // exempt
     const cs = getComputedStyle(el);
@@ -57,7 +58,7 @@ const pageFn = () => {
     const px = parseFloat(cs.fontSize);
     const bold = Number(cs.fontWeight) >= 700;
     const large = px >= 24 || (px >= 18.66 && bold);
-    out.push({ sel: (el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '')), text: (text || el.value).slice(0, 28), ratio: Math.min(...results), need: large ? 3 : 4.5, px });
+    out.push({ sel: (el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.className && typeof el.className === 'string' ? '.' + el.className.split(' ')[0] : '')), text: (text || drawn || el.value).slice(0, 28), ratio: Math.min(...results), need: large ? 3 : 4.5, px });
   }
   return out;
 };
@@ -83,6 +84,7 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
   // hover and focus on every button
   for (const b of await page.locator('button:visible:not(:disabled)').all()) {
     await b.hover();
+    await page.waitForTimeout(220); // past the 120 ms colour transition
     note(`${name} hover`, await page.evaluate(pageFn));
     await b.focus();
     note(`${name} focus`, await page.evaluate(pageFn));
@@ -93,6 +95,7 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
   await page.mouse.move(t.x - 150, t.y, { steps: 4 });
   await page.mouse.up();
   await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+  await page.waitForTimeout(350); // let the 200 ms entrance finish: the check multiplies ancestor opacity
   await page.evaluate(() => {
     document.querySelector('#share-status').textContent = 'Copy the link below.';
     const box = document.querySelector('#share-link');
@@ -102,8 +105,30 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
   note(`${name} result`, await page.evaluate(pageFn));
   for (const b of await page.locator('#result button:not(:disabled)').all()) {
     await b.hover();
+    await page.waitForTimeout(220); // past the 120 ms colour transition
     note(`${name} result hover`, await page.evaluate(pageFn));
   }
+  // the second round's best-score line and the video progress status
+  await page.evaluate(() => {
+    document.querySelector('#share-status').textContent = 'Rendering video. 40%';
+    const bar = document.querySelector('#share-progress');
+    bar.hidden = false;
+  });
+  note(`${name} result progress`, await page.evaluate(pageFn));
+  // About panel
+  await page.locator('#about').click();
+  await page.waitForTimeout(350);
+  note(`${name} about`, await page.evaluate(pageFn));
+  await page.locator('#about-close').hover();
+  await page.waitForTimeout(220);
+  note(`${name} about close hover`, await page.evaluate(pageFn));
+  await page.keyboard.press('Escape');
+  // an unusable challenge link: the quiet notice
+  await page.goto(`${BASE}/?hook=1&seed=3&speed=0.3#c=notavalidlink`);
+  await page.reload();
+  await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await page.waitForTimeout(500);
+  note(`${name} invalid link notice`, await page.evaluate(pageFn));
   await ctx.close();
 }
 await browser.close();

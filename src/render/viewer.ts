@@ -1,8 +1,9 @@
 /** Draws the simulation. Reads state only; never writes to the sim. */
 import * as THREE from 'three';
 import type { Sim } from '../sim/sim';
-import { makeFloor, makeMarkings, makeShadowCatcher, WindStreaks, windShape } from './lab';
-import { buildBodyMeshes, loadRobotVisual, robotVisualIfLoaded, type RobotVisualData } from './robotVisual';
+import { CONTACT_BODIES, ContactShadows, makeFloor, makeMarkings, makeShadowCatcher, WindStreaks, windShape } from './lab';
+import { createItemModel, itemKindOf, prepareItemModels } from './itemModels';
+import { buildBodyMeshes, loadRobotVisual, robotMaterials, robotVisualIfLoaded, type RobotVisualData } from './robotVisual';
 
 const MJ_PLANE = 0;
 const MJ_SPHERE = 2;
@@ -46,6 +47,8 @@ export class Viewer {
   private target = new THREE.Vector3(0, 0, 0.8);
   private readonly pelvisIdx: number;
   private readonly itemBody = new Set<number>();
+  /** The detailed robot-vacuum models by body: they turn to face the way the vacuum drives. */
+  private readonly vacuumModels = new Map<number, THREE.Object3D>();
   /** Pixels of the screen covered by the UI on each side. The picture is shifted and zoomed so the robot stays in the free part. */
   private insetTarget: Insets = { ...NO_INSETS };
   private inset: Insets = { ...NO_INSETS };
@@ -64,6 +67,9 @@ export class Viewer {
   private readonly shadowCatcher: THREE.Object3D;
   private readonly followMarks: THREE.Object3D[];
   private readonly wind = new WindStreaks();
+  /** Soft blob shadows under the robot's main bodies; `contactIds` are their body indices (-1: not in this model). */
+  private readonly contact = new ContactShadows(CONTACT_BODIES.length);
+  private readonly contactIds: number[] = [];
   /** The gust being drawn, as last seen in the live sim. */
   private windState: { dir: readonly [number, number]; age: number; total: number } | null = null;
   private lastDraw = 0;
@@ -100,7 +106,7 @@ export class Viewer {
     this.shadowCatcher = makeShadowCatcher();
     const marks = makeMarkings(aniso);
     this.followMarks = [this.floorMesh, ...marks.follow];
-    this.scene.add(this.floorMesh, this.shadowCatcher, ...marks.follow, ...marks.fixed, this.wind.object);
+    this.scene.add(this.floorMesh, this.shadowCatcher, ...marks.follow, ...marks.fixed, this.wind.object, this.contact.object);
 
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
@@ -116,6 +122,13 @@ export class Viewer {
         /* unnamed body */
       }
       if (name.startsWith('item_')) this.itemBody.add(b);
+    }
+    for (const c of CONTACT_BODIES) {
+      try {
+        this.contactIds.push(sim.model.body(c.name).id);
+      } catch {
+        this.contactIds.push(-1);
+      }
     }
     const mat = new THREE.MeshStandardMaterial({ color: '#d9d9d9', roughness: 0.6 });
     const accent = new THREE.MeshStandardMaterial({ color: '#FFD100', roughness: 0.5 });
@@ -155,10 +168,17 @@ export class Viewer {
       mesh.castShadow = true;
       if (!isItem) this.capsules.push(mesh);
       if (isItem) {
+        mesh.userData.itemPrimitive = true;
         // a thin black outline keeps pale items (ice, cake) readable on the white floor
         const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), outline);
         mesh.add(edges);
       }
+    }
+    this.useItemModels(sim);
+    try {
+      prepareItemModels(this.renderer, this.scene, this.camera);
+    } catch (e) {
+      console.warn('item shader warm-up failed:', e);
     }
     this.prev = new Float64Array(7 * sim.bodyCount);
     this.curr = new Float64Array(7 * sim.bodyCount);
@@ -180,6 +200,23 @@ export class Viewer {
     else void loadRobotVisual().then((data) => data && !this.disposed && this.useRobotMeshes(sim, data));
   }
 
+  /** Swap the primitive shapes of every item body for its detailed model; if a model cannot be built the primitives stay. */
+  private useItemModels(sim: Sim): void {
+    for (const b of this.itemBody) {
+      try {
+        const kind = itemKindOf(sim.model.body(b).name);
+        if (!kind) continue;
+        const model = createItemModel(kind);
+        const holder = this.bodies[b]!;
+        for (const c of [...holder.children]) if (c.userData.itemPrimitive) holder.remove(c);
+        holder.add(model);
+        if (kind === 'vacuum') this.vacuumModels.set(b, model);
+      } catch (e) {
+        console.warn('item model failed, keeping the primitives:', e);
+      }
+    }
+  }
+
   /** Swap the capsule stand-ins for the real meshes. Bodies are found by name; if any name is unknown the capsules stay. */
   private useRobotMeshes(sim: Sim, data: RobotVisualData): void {
     if (this.capsules.length === 0) return;
@@ -190,27 +227,10 @@ export class Viewer {
       console.warn('robot meshes do not match the model, keeping capsules:', e);
       return;
     }
-    const mats = new Map<string, THREE.Material>();
-    const material = (color: string, overlay: boolean) => {
-      const key = `${color}|${overlay}`;
-      let m = mats.get(key);
-      if (!m) {
-        m = new THREE.MeshStandardMaterial({
-          color,
-          roughness: overlay ? 0.5 : 0.62,
-          metalness: 0,
-          // an overlay lies on the shell's own surface: pull it towards the camera so it wins the depth test
-          polygonOffset: overlay,
-          polygonOffsetFactor: -2,
-          polygonOffsetUnits: -2,
-        });
-        mats.set(key, m);
-      }
-      return m;
-    };
+    const materials = robotMaterials(this.renderer);
     for (const [name, id] of ids) {
       const holder = this.bodies[id];
-      if (holder) for (const mesh of buildBodyMeshes(data, name, material)) holder.add(mesh);
+      if (holder) for (const mesh of buildBodyMeshes(data, name, materials)) holder.add(mesh);
     }
     for (const c of this.capsules) {
       c.parent?.remove(c);
@@ -378,7 +398,18 @@ export class Viewer {
       qb.set(c[i + 4]!, c[i + 5]!, c[i + 6]!, c[i + 3]!);
       o.quaternion.copy(qa.slerp(qb, alpha));
       o.visible = o.position.z < HIDE_ABOVE_Z;
+      const vac = this.vacuumModels.get(b);
+      if (vac && o.visible) {
+        // face the direction of travel (a short, smooth turn); a jump (launch, new round) is not travel
+        const dx = c[i]! - p[i]!, dy = c[i + 1]! - p[i + 1]!;
+        const d2 = dx * dx + dy * dy;
+        if (d2 > 1e-6 && d2 < 0.04) {
+          const turn = Math.atan2(dy, dx) - vac.rotation.z;
+          vac.rotation.z += Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.15;
+        }
+      }
     }
+    this.contact.update(this.contactIds.map((id) => (id >= 0 ? this.bodies[id]!.position : null)));
     this.easeInsets();
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;

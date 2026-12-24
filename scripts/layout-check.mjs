@@ -62,7 +62,7 @@ for (const [w, h] of SIZES) {
       const ahead1 = b.worldScreen(px + 1, py, 0);
       const ahead2 = b.worldScreen(px + 2, py, 0);
       return {
-        hud: q('#hud'), challenge: q('#challenge'), sound: all('#sound button'), dock: q('#dock'), hint: q('#hint'), kb: q('#kb'),
+        hud: q('#hud'), challenge: q('#challenge'), sound: all('#sound button, #about'), dock: q('#dock'), hint: q('#hint'), kb: q('#kb'),
         items: q('#items'), itemBtns: all('#items button'), result: q('#result'), resultBtns: all('#result button'), status: q('#share-status'), link: q('#share-link'),
         robot: { feet, head, ahead1, ahead2 }, vw: innerWidth, vh: innerHeight, scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight,
       };
@@ -112,7 +112,7 @@ for (const [w, h] of SIZES) {
     if (m.scrollW > m.vw || m.scrollH > m.vh) issues.push(`PAGE SCROLLS ${m.scrollW}x${m.scrollH}`);
     // is the robot under the HUD / banner?
     const robotBox = { x: rb.feet.x - 60, y: rb.head.y, w: 120, h: robotH };
-    for (const k of ['hud', 'challenge', 'sound0', 'sound1']) if (R[k] && overlap(R[k], robotBox)) issues.push(`ROBOT UNDER ${k}`);
+    for (const k of ['hud', 'challenge', 'sound0', 'sound1', 'sound2']) if (R[k] && overlap(R[k], robotBox)) issues.push(`ROBOT UNDER ${k}`);
     await page.screenshot({ path: `${out}/${tag}-${state}.png` });
     report.push({ viewport: tag, state, issues, info, notes });
     console.log(`${tag} ${state}: ${issues.length ? issues.join(' | ') : 'ok'}${notes.length ? ' [' + notes.join('; ') + ']' : ''}  ${JSON.stringify(info)}`);
@@ -156,11 +156,16 @@ for (const [w, h] of SIZES) {
       }
     }
     await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+    await page.waitForTimeout(350); // the entrance transition (scale 0.95 to 1, 200 ms) must be over before measuring
     await page.waitForTimeout(900);
     await measure(`${pre}4-result`);
     // the long report, the share status and the link field: the worst case for the panel
     await page.evaluate((lines) => {
-      document.querySelector('#r-line').replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
+      document.querySelector('#r-line').replaceChildren(...lines.map((l) => {
+        const li = document.createElement('li');
+        li.append(Object.assign(document.createElement('span'), { className: 't', textContent: l }));
+        return li;
+      }));
     }, LONG);
     // the share status and the link field, as when the clipboard is refused (what a phone without share does)
     await page.evaluate(() => {
