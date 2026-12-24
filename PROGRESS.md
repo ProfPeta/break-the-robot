@@ -1,11 +1,13 @@
 # Progress
 
 ## Done
-- Phase 0: folder, PROMPT.md, CLAUDE.md, git, .gitignore, tools (Node 24, uv, ffmpeg, ffprobe), npm packages, Playwright browsers, reference clones, caffeinate. `npm run doctor` passes.
+- Phase 0: tooling, folder, git, doctor, references.
+- Phase 1: walking robot in our own page. 20/20 seeds x 60 s upright in Node, Chromium, Firefox, WebKit; final hashes identical in all four. Parity test vs native MuJoCo + onnxruntime saved (`tests/parity.test.ts`).
 
 ## Next
-- Phase 1: run the reference demo, read the policy source (observation order, scales, joint order, PD gains), decide own loop vs extending mjswan, get the robot walking in our own page.
+- Phase 2: playable core (drag to push, fall detection, score, restart under 1 s, HUD, mouse and touch) and a Playwright test that plays a full round.
 
 ## Known problems
 - Homebrew is broken on macOS 26.6 (not touched, see DECISIONS.md).
-- Chrome version is 159; Playwright's own Chromium is used for tests.
+- Viewer draws collision capsules only (placeholder look); real look is Phase 5.
+- A dev server (vite, port 5173) may be running in the background (pid in `.tools/vite.pid`); stop it when done.

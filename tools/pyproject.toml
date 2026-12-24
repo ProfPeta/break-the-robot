@@ -1,0 +1,6 @@
+[project]
+name = "btr-tools"
+version = "0.0.0"
+description = "Reference rollouts and parity fixtures for Break the Robot"
+requires-python = ">=3.11"
+dependencies = ["mujoco==3.11.0", "onnxruntime", "numpy", "onnx"]
