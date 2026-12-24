@@ -3,21 +3,31 @@
  * The live game, the replay, the balance simulations and the tests all drive this class.
  */
 import { config } from '../config';
-import { Sim } from '../sim/sim';
+import type { Sim, SimInput } from '../sim/sim';
 
 export type Status = 'running' | 'fell' | 'survived';
 
-/** An intervention, stamped with the control step it is applied at. */
-export interface PushRecord {
-  tick: number;
-  kind: 'push';
-  /** Body name, e.g. robot/torso_link. */
-  body: string;
-  /** World-frame force in newtons, held for `ticks` control steps. */
-  force: [number, number, number];
-  ticks: number;
+/** An intervention, stamped with the control step it is applied at. Carries every number the sim needs, so a replay needs no camera. */
+export type Intervention = SimInput & { tick: number };
+type Distribute<T> = T extends unknown ? Omit<T, 'tick'> : never;
+export type NewIntervention = Distribute<Intervention>;
+
+/** What an intervention adds to the score, in N·s: a push costs its real impulse, an item a fixed price from the config. */
+export function costOf(i: SimInput): number {
+  if (i.kind === 'push') return (Math.hypot(...i.force) * i.ticks) / config.sim.policyHz;
+  if (i.kind === 'wind') return config.items.wind.cost;
+  if (i.kind === 'place') return config.items[i.item].cost;
+  if (i.kind === 'vacuum') return config.items.vacuum.cost;
+  return config.items[i.item].cost;
 }
-export type Intervention = PushRecord;
+
+/** The control step at which an intervention has finished acting on the sim (for the settle timer). */
+function endTick(i: Intervention): number {
+  if (i.kind === 'push') return i.tick + i.ticks;
+  if (i.kind === 'wind') return i.tick + i.ticks;
+  if (i.kind === 'vacuum') return i.tick + Math.min(i.ticks, 150);
+  return i.tick + 50; // thrown items and placed items need about a second to arrive
+}
 
 const DT = 1 / config.sim.policyHz;
 const sec = (s: number) => Math.round(s * config.sim.policyHz);
@@ -55,7 +65,7 @@ export class Round {
   get status(): Status {
     return this.status_;
   }
-  /** Total impulse used so far, in N·s. */
+  /** Score so far, in N·s: the real impulse of pushes plus the fixed price of items. */
   get impulse(): number {
     return this.impulse_;
   }
@@ -84,9 +94,9 @@ export class Round {
   }
 
   /** Queue an intervention for the next control step. Returns false if it is not allowed now. */
-  schedule(i: Omit<Intervention, 'tick'>): boolean {
+  schedule(i: NewIntervention): boolean {
     if (!this.canAct) return false;
-    this.pending.push({ ...i, tick: this.tick });
+    this.pending.push({ ...i, tick: this.tick } as Intervention);
     return true;
   }
 
@@ -97,15 +107,16 @@ export class Round {
   }
 
   private apply(i: Intervention): void {
-    this.sim.applyInput({ kind: 'push', body: i.body, force: i.force, ticks: i.ticks });
-    this.impulse_ += Math.hypot(...i.force) * i.ticks * DT;
+    const { tick: _tick, ...input } = i;
+    this.sim.applyInput(input as SimInput);
+    this.impulse_ += costOf(i);
     this.applied.push(i);
   }
 
   /** The tick at which a still-running round is decided in the robot's favour, or null if not yet known. */
   private survivalTick(): number | null {
     const c = config.round;
-    const last = this.applied.length ? Math.max(...this.applied.map((a) => a.tick + a.ticks)) : 0;
+    const last = this.applied.length ? Math.max(...this.applied.map(endTick)) : 0;
     const allUsed = this.applied.length >= c.interventions && this.pending.length === 0;
     if (allUsed) return last + sec(c.settleSeconds);
     if (this.tick >= sec(c.seconds)) return Math.max(sec(c.seconds), last) + sec(c.settleSeconds);

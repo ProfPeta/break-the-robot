@@ -5,10 +5,10 @@
 import { config } from '../config';
 import type { Viewer } from '../render/viewer';
 import type { Sim } from '../sim/sim';
-import type { Intervention } from './round';
+import type { NewIntervention } from './round';
 
 /** Bodies the player can hit, picked by whichever is nearest the pointer on screen. */
-const TARGETS = ['torso_link', 'pelvis', 'head_link', 'left_knee_link', 'right_knee_link', 'left_ankle_roll_link', 'right_ankle_roll_link'];
+const TARGETS = ['torso_link', 'pelvis', 'left_knee_link', 'right_knee_link', 'left_ankle_roll_link', 'right_ankle_roll_link'];
 const PICK_RADIUS_PX = 90;
 const SVG = 'http://www.w3.org/2000/svg';
 
@@ -25,7 +25,7 @@ export class Aim {
     private readonly host: HTMLElement,
     private readonly viewer: Viewer,
     sim: Sim,
-    private readonly onPush: (p: Omit<Extract<Intervention, { kind: 'push' }>, 'tick'>) => void,
+    private readonly onPush: (p: NewIntervention) => void,
   ) {
     for (const t of TARGETS) {
       try {

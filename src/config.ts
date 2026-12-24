@@ -47,6 +47,18 @@ export const config = {
     /** Shorter drags are cancelled, in CSS pixels. */
     minDragPx: 14,
   },
-  /** Balancing numbers are filled in during Phase 3 and documented in BALANCE.md. */
-  balance: {} as Record<string, number>,
+  /**
+   * Items. `cost` is the fixed score each one adds, in N·s (a push costs its real impulse).
+   * The numbers are tuned in Phase 3 and documented in BALANCE.md.
+   */
+  items: {
+    wind: { cost: 20, peakForce: 90, ticks: 50 },
+    banana: { cost: 10 },
+    ice: { cost: 10 },
+    vacuum: { cost: 12, speed: 0.9, ticks: 400 },
+    ball: { cost: 8, speed: 11 },
+    cake: { cost: 14, speed: 8 },
+    fish: { cost: 12, speed: 9 },
+    pan: { cost: 16, speed: 10 },
+  },
 } as const;

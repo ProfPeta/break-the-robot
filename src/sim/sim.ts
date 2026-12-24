@@ -5,6 +5,9 @@
  * Observation (98) = base_ang_vel(3) | projected_gravity(3) | command(3) | phase(2)
  *                  | joint_pos - default(29) | joint_vel(29) | last_action(29)
  * ctrl = default + action_scale * action. Taken from unitree_rl_mjlab; see DECISIONS.md.
+ *
+ * Items live in the model from the start (a pool of 3 slots per type, parked 50 m up with gravity
+ * compensation) and are moved in by writing their pose and velocity. The model is never recompiled.
  */
 import type { MainModule, MjData, MjModel } from 'mujoco';
 import type * as Ort from 'onnxruntime-web/wasm';
@@ -30,6 +33,23 @@ const STEPS_PER_PERIOD = 30; // 0.6 s gait clock at 50 Hz
 /** cos(70 degrees): the pelvis is "down" once its up axis has a z component below this. */
 const COS_FALL = 0.3420201433256688;
 
+export const FREE_ITEMS = ['ball', 'cake', 'fish', 'pan', 'vacuum'] as const;
+export const PLACED_ITEMS = ['banana', 'ice'] as const;
+export type FreeItem = (typeof FREE_ITEMS)[number];
+export type PlacedItem = (typeof PLACED_ITEMS)[number];
+export type ThrownItem = 'ball' | 'cake' | 'fish' | 'pan';
+const SLOTS = 3;
+
+/** Bodies the wind gust pushes, with the share of the force each one takes (the shares sum to 1). */
+const WIND_BODIES: readonly (readonly [string, number])[] = [
+  ['robot/torso_link', 0.6],
+  ['robot/pelvis', 0.15],
+  ['robot/left_elbow_link', 0.075],
+  ['robot/right_elbow_link', 0.075],
+  ['robot/left_knee_link', 0.05],
+  ['robot/right_knee_link', 0.05],
+];
+
 export interface SimAssets {
   mujoco: MainModule;
   ort: typeof Ort;
@@ -39,16 +59,20 @@ export interface SimAssets {
   policy: Uint8Array;
 }
 
-/** An external push on a body, held for a number of control steps. */
-export interface PushInput {
-  kind: 'push';
-  body: string;
-  /** Force in newtons, world frame. */
-  force: readonly [number, number, number];
-  /** Duration in control steps (50 Hz). */
-  ticks: number;
-}
-export type SimInput = PushInput;
+type V3 = readonly [number, number, number];
+type Q4 = readonly [number, number, number, number];
+
+/** A push on one body, held for a number of control steps. */
+export interface PushInput { kind: 'push'; body: string; force: V3; ticks: number }
+/** A wind gust: a trapezoid (30% ramp up, 40% hold, 30% ramp down) of horizontal force spread over the upper body. */
+export interface WindInput { kind: 'wind'; dir: readonly [number, number]; peak: number; ticks: number }
+/** A banana peel or an ice patch lying on the floor; `quat` is (w, x, y, z), a rotation about the vertical. */
+export interface PlaceInput { kind: 'place'; item: PlacedItem; x: number; y: number; quat: Q4 }
+/** A robot vacuum that starts at (x, y) and drives along `heading` (a unit vector) at `speed` for `ticks` steps. */
+export interface VacuumInput { kind: 'vacuum'; x: number; y: number; heading: readonly [number, number]; speed: number; ticks: number }
+/** A thrown object: starting position, linear velocity and angular velocity. */
+export interface ThrowInput { kind: 'throw'; item: ThrownItem; pos: V3; vel: V3; spin: V3 }
+export type SimInput = PushInput | WindInput | PlaceInput | VacuumInput | ThrowInput;
 
 export interface SimState {
   tick: number;
@@ -59,10 +83,27 @@ export interface SimState {
   fallen: boolean;
 }
 
-interface ActivePush {
-  body: number;
-  force: readonly [number, number, number];
-  left: number;
+interface ActivePush { body: number; force: V3; left: number }
+interface ActiveWind { dir: readonly [number, number]; peak: number; total: number; age: number }
+interface ActiveVacuum { body: number; vadr: number; vdes: readonly [number, number]; left: number }
+
+interface Slot { body: number; qadr: number; vadr: number }
+
+export interface SimSnapshot {
+  tick: number;
+  time: number;
+  qpos: Float64Array;
+  qvel: Float64Array;
+  warm: Float64Array;
+  ctrl: Float64Array;
+  mocapPos: Float64Array;
+  mocapQuat: Float64Array;
+  lastAction: Float32Array;
+  gravcomp: number[];
+  nextSlot: Record<string, number>;
+  pushes: ActivePush[];
+  winds: ActiveWind[];
+  vacuums: ActiveVacuum[];
 }
 
 export class Sim {
@@ -81,8 +122,14 @@ export class Sim {
   private readonly obs = new Float32Array(98);
   private lastAction = new Float32Array(N);
   private pushes: ActivePush[] = [];
+  private winds: ActiveWind[] = [];
+  private vacuums: ActiveVacuum[] = [];
   private tickCount = 0;
   private seedValue = 0;
+  private readonly free = new Map<FreeItem, Slot[]>();
+  private readonly mocapSlots = new Map<PlacedItem, number[]>();
+  private nextSlot: Record<string, number> = {};
+  private readonly windBodies: { body: number; share: number }[];
 
   private constructor(a: SimAssets, session: Ort.InferenceSession) {
     this.mj = a.mujoco;
@@ -105,6 +152,18 @@ export class Sim {
     });
     this.pelvis = m.body('robot/pelvis').id;
     this.gyroAdr = m.sensor_adr[m.sensor('robot/imu_ang_vel').id]!;
+    for (const kind of FREE_ITEMS) {
+      const slots: Slot[] = [];
+      for (let k = 0; k < SLOTS; k++) {
+        const jid = m.jnt(`item_${kind}_${k}_free`).id;
+        slots.push({ body: m.body(`item_${kind}_${k}`).id, qadr: m.jnt_qposadr[jid]!, vadr: m.jnt_dofadr[jid]! });
+      }
+      this.free.set(kind, slots);
+    }
+    for (const kind of PLACED_ITEMS) {
+      this.mocapSlots.set(kind, Array.from({ length: SLOTS }, (_, k) => m.body_mocapid[m.body(`item_${kind}_${k}`).id]!));
+    }
+    this.windBodies = WIND_BODIES.map(([n, share]) => ({ body: m.body(n).id, share }));
   }
 
   static async create(a: SimAssets): Promise<Sim> {
@@ -119,7 +178,7 @@ export class Sim {
     return this.tickCount;
   }
 
-  /** Back to the standing keyframe, with seeded noise on the initial joint angles. */
+  /** Back to the standing keyframe, with seeded noise on the initial joint angles. Every item is parked again. */
   reset(seed: number, opts: { jointNoise?: number } = {}): void {
     const { mj, model, data } = this;
     this.seedValue = seed >>> 0;
@@ -130,9 +189,13 @@ export class Sim {
     for (let j = 0; j < N; j++) qpos[this.qadr[j]!] += rng.range(-noise, noise);
     const ctrl = data.ctrl;
     for (let j = 0; j < N; j++) ctrl[this.act[j]!] = DEFAULT_POS[j]!;
+    for (const slots of this.free.values()) for (const s of slots) model.body_gravcomp[s.body] = 1;
     mj.mj_forward(model, data);
     this.lastAction.fill(0);
     this.pushes = [];
+    this.winds = [];
+    this.vacuums = [];
+    this.nextSlot = {};
     this.tickCount = 0;
   }
 
@@ -152,10 +215,51 @@ export class Sim {
     return { obs, action: (out['actions']!.data as Float32Array).slice() };
   }
 
+  private takeSlot(kind: string): number {
+    const k = (this.nextSlot[kind] ?? 0) % SLOTS;
+    this.nextSlot[kind] = k + 1;
+    return k;
+  }
+
   applyInput(input: SimInput): void {
-    if (input.kind === 'push') {
-      this.pushes.push({ body: this.model.body(input.body).id, force: input.force, left: input.ticks });
+    const { model, data } = this;
+    switch (input.kind) {
+      case 'push':
+        this.pushes.push({ body: model.body(input.body).id, force: input.force, left: input.ticks });
+        break;
+      case 'wind':
+        this.winds.push({ dir: input.dir, peak: input.peak, total: input.ticks, age: 0 });
+        break;
+      case 'place': {
+        const id = this.mocapSlots.get(input.item)![this.takeSlot(input.item)]!;
+        data.mocap_pos.set([input.x, input.y, 0], 3 * id);
+        data.mocap_quat.set(input.quat, 4 * id);
+        break;
+      }
+      case 'vacuum': {
+        const slot = this.free.get('vacuum')![this.takeSlot('vacuum')]!;
+        this.launch(slot, [input.x, input.y, 0.0], [1, 0, 0, 0], [0, 0, 0], [0, 0, 0]);
+        const vdes: [number, number] = [input.heading[0] * input.speed, input.heading[1] * input.speed];
+        this.vacuums = this.vacuums.filter((v) => v.body !== slot.body);
+        this.vacuums.push({ body: slot.body, vadr: slot.vadr, vdes, left: input.ticks });
+        break;
+      }
+      case 'throw': {
+        const slot = this.free.get(input.item)![this.takeSlot(input.item)]!;
+        this.launch(slot, input.pos, [1, 0, 0, 0], input.vel, input.spin);
+        break;
+      }
     }
+  }
+
+  /** Move a pooled free body to a pose with a velocity, and give it back its gravity. */
+  private launch(slot: Slot, pos: V3, quat: Q4, vel: V3, spin: V3): void {
+    const { data, model } = this;
+    model.body_gravcomp[slot.body] = 0;
+    data.qpos.set(pos, slot.qadr);
+    data.qpos.set(quat, slot.qadr + 3);
+    data.qvel.set(vel, slot.vadr);
+    data.qvel.set(spin, slot.vadr + 3);
   }
 
   private observe(): Float32Array {
@@ -195,26 +299,56 @@ export class Sim {
     this.tickCount++;
   }
 
+  /** Wind force factor at a tick of the gust, 0..1: a trapezoid with linear ramps (no trigonometry). */
+  private static windShape(age: number, total: number): number {
+    const up = total * 0.3;
+    const down = total * 0.7;
+    if (age < up) return (age + 0.5) / up;
+    if (age < down) return 1;
+    return Math.max(0, (total - age - 0.5) / (total - down));
+  }
+
   private physics(): void {
     const { mj, model, data } = this;
-    const live = this.pushes.filter((p) => p.left > 0);
+    const f = data.xfrc_applied;
     for (let s = 0; s < config.sim.decimation; s++) {
-      const f = data.xfrc_applied;
       f.fill(0);
-      for (const p of live) {
+      for (const p of this.pushes) {
         const b = p.body * 6;
         f[b] += p.force[0];
         f[b + 1] += p.force[1];
         f[b + 2] += p.force[2];
       }
+      for (const w of this.winds) {
+        const k = w.peak * Sim.windShape(w.age, w.total);
+        for (const t of this.windBodies) {
+          const b = t.body * 6;
+          f[b] += w.dir[0] * k * t.share;
+          f[b + 1] += w.dir[1] * k * t.share;
+        }
+      }
+      for (const v of this.vacuums) {
+        // A simple drive: a capped force that pulls the planar velocity towards the target.
+        const m = model.body_mass[v.body]!;
+        const ax = ((v.vdes[0] - data.qvel[v.vadr]!) * m) / 0.15;
+        const ay = ((v.vdes[1] - data.qvel[v.vadr + 1]!) * m) / 0.15;
+        const n = Math.hypot(ax, ay);
+        const k = n > 40 ? 40 / n : 1;
+        f[v.body * 6] += ax * k;
+        f[v.body * 6 + 1] += ay * k;
+      }
       mj.mj_step(model, data);
     }
-    data.xfrc_applied.fill(0);
+    f.fill(0);
     // mjlab runs one forward after the last physics step, so sensors and poses are fresh when
     // the next observation is read (after mj_step they are one physics step old).
     mj.mj_forward(model, data);
-    for (const p of live) p.left--;
-    this.pushes = live.filter((p) => p.left > 0);
+    for (const p of this.pushes) p.left--;
+    this.pushes = this.pushes.filter((p) => p.left > 0);
+    for (const w of this.winds) w.age++;
+    this.winds = this.winds.filter((w) => w.age < w.total);
+    for (const v of this.vacuums) v.left--;
+    this.vacuums = this.vacuums.filter((v) => v.left > 0);
   }
 
   getState(): SimState {
@@ -226,6 +360,49 @@ export class Sim {
       uprightness: up,
       fallen: up < COS_FALL,
     };
+  }
+
+  /** Copy of everything that determines the future, for lookahead in the balance tools. */
+  snapshot(): SimSnapshot {
+    const { data, model } = this;
+    const gravcomp: number[] = [];
+    for (const slots of this.free.values()) for (const s of slots) gravcomp.push(model.body_gravcomp[s.body]!);
+    return {
+      tick: this.tickCount,
+      time: data.time,
+      qpos: Float64Array.from(data.qpos),
+      qvel: Float64Array.from(data.qvel),
+      warm: Float64Array.from(data.qacc_warmstart),
+      ctrl: Float64Array.from(data.ctrl),
+      mocapPos: Float64Array.from(data.mocap_pos),
+      mocapQuat: Float64Array.from(data.mocap_quat),
+      lastAction: this.lastAction.slice(),
+      gravcomp,
+      nextSlot: { ...this.nextSlot },
+      pushes: this.pushes.map((p) => ({ ...p })),
+      winds: this.winds.map((w) => ({ ...w })),
+      vacuums: this.vacuums.map((v) => ({ ...v })),
+    };
+  }
+
+  restore(s: SimSnapshot): void {
+    const { data, model } = this;
+    data.qpos.set(s.qpos);
+    data.qvel.set(s.qvel);
+    data.qacc_warmstart.set(s.warm);
+    data.ctrl.set(s.ctrl);
+    data.mocap_pos.set(s.mocapPos);
+    data.mocap_quat.set(s.mocapQuat);
+    data.time = s.time;
+    this.lastAction.set(s.lastAction);
+    let i = 0;
+    for (const slots of this.free.values()) for (const sl of slots) model.body_gravcomp[sl.body] = s.gravcomp[i++]!;
+    this.nextSlot = { ...s.nextSlot };
+    this.pushes = s.pushes.map((p) => ({ ...p }));
+    this.winds = s.winds.map((w) => ({ ...w }));
+    this.vacuums = s.vacuums.map((v) => ({ ...v }));
+    this.tickCount = s.tick;
+    this.mj.mj_forward(model, data);
   }
 
   /** FNV-1a over the exact bits of qpos, qvel and the previous action, plus the tick. */
@@ -240,13 +417,14 @@ export class Sim {
     const f64 = (a: ArrayLike<number>) => feed(new Uint8Array(Float64Array.from(a).buffer));
     f64(this.data.qpos);
     f64(this.data.qvel);
+    f64(this.data.mocap_pos);
     feed(new Uint8Array(this.lastAction.slice().buffer));
     feed(new Uint8Array(new Uint32Array([this.tickCount]).buffer));
     return h.toString(16).padStart(8, '0');
   }
 
-  /** Static description of every geom, for the renderer. Types follow mjtGeom (0 plane, 2 sphere, 3 capsule, 6 box). */
-  geoms(): { body: number; type: number; size: [number, number, number]; pos: [number, number, number]; quat: [number, number, number, number] }[] {
+  /** Static description of every geom, for the renderer. Types follow mjtGeom (0 plane, 2 sphere, 3 capsule, 4 ellipsoid, 5 cylinder, 6 box). */
+  geoms(): { body: number; type: number; size: [number, number, number]; pos: [number, number, number]; quat: [number, number, number, number]; rgba: [number, number, number, number] }[] {
     const m = this.model;
     const out = [];
     for (let g = 0; g < m.ngeom; g++) {
@@ -257,6 +435,7 @@ export class Sim {
         size: v(m.geom_size, 3, g) as [number, number, number],
         pos: v(m.geom_pos, 3, g) as [number, number, number],
         quat: v(m.geom_quat, 4, g) as [number, number, number, number],
+        rgba: v(m.geom_rgba, 4, g) as [number, number, number, number],
       });
     }
     return out;
