@@ -26,8 +26,26 @@ export const config = {
     resetJointNoise: 0.02,
   },
   round: {
+    /** Interventions per round, all to be used within `seconds`. */
     interventions: 3,
     seconds: 20,
+    /** After the last intervention the robot must stay up this long to win. */
+    settleSeconds: 3,
+    /** Extra time allowed while the robot is still wobbling (uprightness below `settleUpright`). */
+    settleExtraSeconds: 3,
+    settleUpright: 0.9,
+    /** How long the simulation keeps running after a fall (for the replay and the result screen). */
+    afterFallSeconds: 3,
+  },
+  push: {
+    /** Force at full drag, in newtons. */
+    maxForce: 800,
+    /** A push lasts this many control steps (50 Hz): 6 = 0.12 s. */
+    ticks: 6,
+    /** Drag length on screen that gives full force, as a fraction of the shorter screen side. */
+    fullDragFraction: 0.28,
+    /** Shorter drags are cancelled, in CSS pixels. */
+    minDragPx: 14,
   },
   /** Balancing numbers are filled in during Phase 3 and documented in BALANCE.md. */
   balance: {} as Record<string, number>,

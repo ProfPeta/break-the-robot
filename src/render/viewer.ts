@@ -27,9 +27,7 @@ export class Viewer {
     const sun = new THREE.DirectionalLight('#ffffff', 1.4);
     sun.position.set(3, -4, 6);
     this.scene.add(sun);
-    const grid = new THREE.GridHelper(400, 400, '#b5b5b5', '#dcdcdc');
-    grid.rotation.x = Math.PI / 2;
-    this.scene.add(grid);
+    this.scene.add(this.makeFloor());
 
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
@@ -61,12 +59,71 @@ export class Viewer {
     this.resize();
   }
 
+  /** World point under a screen position, on the horizontal plane z = planeZ. Null if the ray misses it. */
+  screenToGround(clientX: number, clientY: number, planeZ: number): THREE.Vector3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera);
+    const plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), -planeZ);
+    return ray.ray.intersectPlane(plane, new THREE.Vector3());
+  }
+
+  /** Where a body is on screen, in CSS pixels relative to the viewport. */
+  bodyScreen(body: number): { x: number; y: number } {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const v = this.bodies[body]!.position.clone().project(this.camera);
+    return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
+  }
+
+  private floorFollow(): void {
+    const floor = this.scene.children.find((o) => o instanceof THREE.Mesh && o.geometry instanceof THREE.PlaneGeometry);
+    if (floor) floor.position.set(Math.round(this.target.x), 0, -0.001);
+  }
+
+  /** A white floor with a 1 m grid (and a finer 0.25 m one), as a repeating texture. */
+  private makeFloor(): THREE.Mesh {
+    const c = document.createElement('canvas');
+    c.width = c.height = 512;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#f4f4f4';
+    g.fillRect(0, 0, 512, 512);
+    g.strokeStyle = '#dcdcdc';
+    g.lineWidth = 2;
+    for (let i = 1; i < 4; i++) {
+      g.beginPath();
+      g.moveTo(i * 128, 0);
+      g.lineTo(i * 128, 512);
+      g.moveTo(0, i * 128);
+      g.lineTo(512, i * 128);
+      g.stroke();
+    }
+    g.strokeStyle = '#9c9c9c';
+    g.lineWidth = 4;
+    g.strokeRect(0, 0, 512, 512);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(200, 200);
+    tex.anisotropy = this.renderer.capabilities.getMaxAnisotropy();
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshBasicMaterial({ map: tex }));
+    floor.position.z = -0.001;
+    return floor;
+  }
+
   resize(): void {
     const w = this.host.clientWidth;
     const h = this.host.clientHeight;
     this.renderer.setSize(w, h);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+  }
+
+  /** Snap to the sim's current pose (new round), with no interpolation from the old one. */
+  reset(sim: Sim): void {
+    sim.bodyPoses(this.prev);
+    sim.bodyPoses(this.curr);
+    this.target.set(this.curr[7 * this.pelvisIdx]!, 0, 0.8);
   }
 
   /** Call once per physics/control step with the fresh state. */
@@ -98,6 +155,7 @@ export class Viewer {
     this.target.lerp(new THREE.Vector3(pelvis.x, 0, 0.8), 0.08);
     this.camera.position.set(this.target.x + 1.2, -4.2, 1.5);
     this.camera.lookAt(this.target);
+    this.floorFollow();
     this.renderer.render(this.scene, this.camera);
   }
 }

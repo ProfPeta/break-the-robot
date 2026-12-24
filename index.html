@@ -2,18 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no" />
     <title>Break the Robot</title>
     <meta name="description" content="A walking robot, a physics simulation, and you. Knock it over with as little force as you can." />
-    <style>
-      html, body { margin: 0; height: 100%; background: #fff; overflow: hidden; }
-      #app { position: fixed; inset: 0; }
-      #hud { position: fixed; left: 16px; top: 12px; font: 600 14px/1.4 ui-monospace, Menlo, monospace; color: #1a1a1a; background: #FFD100; padding: 4px 8px; }
-    </style>
   </head>
   <body>
     <div id="app"></div>
-    <div id="hud">LOADING</div>
+    <div id="hud" aria-live="off">
+      <div class="title">Trial <span id="trial">1</span></div>
+      <div class="row"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
+      <div class="row"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small>/ 20 s</small></span></div>
+      <div class="row"><span class="k">Pushes</span><span class="v" id="pips"></span></div>
+    </div>
+    <div id="hint" hidden>Drag from the robot to push it</div>
+    <div id="result" hidden role="status">
+      <div class="head"><span id="r-trial">Trial 1</span><span>Result</span></div>
+      <div class="body">
+        <p class="line" id="r-line"></p>
+        <p class="score"><b id="r-score">0.0</b><span>N·s used. Lower is better.</span></p>
+      </div>
+      <div class="actions"><button id="again" type="button">Again</button></div>
+    </div>
+    <div id="loading" style="position:fixed;inset:0;display:grid;place-items:center;font:700 14px ui-monospace,Menlo,monospace;letter-spacing:.1em;background:#fff">LOADING SIMULATION</div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

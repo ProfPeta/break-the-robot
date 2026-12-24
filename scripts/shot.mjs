@@ -1,6 +1,6 @@
 import { chromium } from 'playwright';
 const [url, out, waitMs = '4000', w = '1440', h = '900'] = process.argv.slice(2);
-const b = await chromium.launch();
+const b = await chromium.launch({ channel: 'chrome' });
 const p = await b.newPage({ viewport: { width: +w, height: +h } });
 const logs = [];
 p.on('console', (m) => logs.push(`${m.type()}: ${m.text()}`));
@@ -8,6 +8,6 @@ p.on('pageerror', (e) => logs.push(`pageerror: ${e.message}`));
 await p.goto(url);
 await p.waitForTimeout(+waitMs);
 await p.screenshot({ path: out });
-console.log(await p.textContent('#hud'));
+console.log(await p.textContent("#hud"));
 console.log(logs.slice(0, 10).join('\n'));
 await b.close();

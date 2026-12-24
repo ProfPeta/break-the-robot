@@ -43,3 +43,15 @@
 - Parity (tests/parity.test.ts): from 20 injected full states, worst |obs diff| = 0, worst |action diff| = 4.8e-7. Free rollout from the keyframe: pelvis pose deviation 5.6e-9 at step 10, 3.5e-8 at step 100.
 - TS/WASM headless: 20/20 seeds upright for 60 s in Node (53x real time), min pelvis uprightness 0.998 (under 4 deg tilt).
 - The same in Chromium, Firefox and WebKit through Playwright: 20/20 each. Final state hashes after 60 s for seeds 0-4 are identical in all three browsers and in Node (5ee42b7f aba01813 8781f037 fd6bdeb7 fe5f740f).
+
+## Phase 2
+
+- **Rules live in `game/round.ts`** (no DOM): the live game, replay, balance runs and tests all drive `Round`. Interventions are stamped with the control step they apply at (`tick`), so the same list replays the same round.
+- **Round end:** the robot loses as soon as the pelvis tilts more than 70 degrees (the sim keeps running 3 s so the fall plays out). Otherwise the round is decided `settleSeconds` (3 s) after the last intervention (all three used) or after the 20 s limit, and the decision waits up to 3 more seconds while the pelvis is below 0.9 uprightness (still wobbling).
+- **Push:** press near a body, drag the way you want to push, release. The nearest of 7 bodies to the pointer (torso, pelvis, head, knees, ankles, within 90 px, else torso) receives a horizontal force. The screen drag is projected onto the floor, so the push goes where the arrow points on the ground. Force is proportional to drag length, full at 28% of the shorter screen side; shorter than 14 px is cancelled. A push lasts 6 control steps (0.12 s). Impulse score = sum of |F| x duration, in N·s.
+- **Max push 800 N** (96 N·s). Measured on this policy (8 seeds, one push at varied times): torso pushes of 48 N·s topple it about 40% of the time, 96 N·s always; pushes from behind are the most effective, pelvis pushes the least. 400 N was too weak for a one-shot win.
+- **Restart** is `sim.reset()` (a MuJoCo keyframe reset), no reload: 0.2 ms in Node, 20-33 ms from click to second frame in the three browsers.
+- **Seeds:** a random seed per round from `crypto.getRandomValues` in the UI layer only; `?seed=` fixes it. `?speed=N` (0.1-20) speeds the clock up, used by the tests.
+- **Test hook** `window.btr` exists only with `?hook`.
+- **Floor** is a repeating canvas texture (1 m grid, 0.25 m minor lines) that follows the robot in whole-metre steps.
+- **Screenshots:** Playwright's bundled headless Chromium paints a stale white copy of the HUD in WebGL screenshots (a screenshot artifact: no DOM element there, absent in Firefox, WebKit and real Chrome). Visual checks use `channel: 'chrome'`.
