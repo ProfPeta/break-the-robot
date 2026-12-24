@@ -12,6 +12,8 @@ import { unlockAudio } from './audio/context';
 import { createContactState, extractContactEvents } from './audio/contacts';
 import { createSfx } from './audio/sfx';
 import { createMusic } from './audio/music';
+import { ANGLE_STEP, LEVEL_STEP, describeLevel, keyboardIntervention } from './game/keyboard';
+import type { RoundRecord } from './game/record';
 import { applyPrefs, getPrefs, setMusicMode, setMutedPref } from './audio/prefs';
 import { loadSim } from './loadSim';
 import { Viewer } from './render/viewer';
@@ -63,6 +65,11 @@ async function main() {
   const viewer = new Viewer($('app'), sim);
   let trial = 0;
   let shownResult = false;
+  let lastRecord: RoundRecord | null = null;
+  let lastLines: string[] = [];
+  let exporting = false;
+  let videoReady: { blob: Blob; filename: string } | null = null;
+  const kb = { angle: 0, level: 0.5, touched: false };
   let started = false;
   let item: ItemId = 'push';
   // Challenge from the URL: same seed, and the challenger's score to beat (found by replaying their inputs).
@@ -84,6 +91,7 @@ async function main() {
   const snapPoses = () => history.push(sim.bodyPoses(new Float64Array(7 * sim.bodyCount)));
   const framePoses = (f: Float64Array) => ({ bodyPoses: (out: Float64Array) => (out.set(f), out) }) as unknown as Sim;
   const REPLAY_SLOW = 0.25;
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
   let replayT = 0;
   let replayI = -1;
   const replayRange = (): [number, number] => {
@@ -148,6 +156,7 @@ async function main() {
     item = id;
     for (const [k, b] of buttons) b.setAttribute('aria-pressed', String(k === id));
     $('hint').textContent = HINT[ITEM_GESTURE[id]];
+    if (kb.touched) kbShow();
   }
   const syncBar = () => {
     const can = round.canAct;
@@ -211,6 +220,7 @@ async function main() {
 
   const showResult = () => {
     shownResult = true;
+    $('kb').hidden = true;
     sfx.setSlides({});
     aim.enabled = false;
     aim.cancel();
@@ -236,6 +246,12 @@ async function main() {
       interventionsUsed: inputs.length,
     };
     const lines = resultLines(summary, new Rng(round.seed ^ (trial * 2654435761)));
+    lastLines = lines;
+    lastRecord = recordOf(round, sim);
+    videoReady = null;
+    $('video-btn').textContent = 'Save video';
+    $<HTMLButtonElement>('video-btn').disabled = false;
+    $('video-btn').hidden = !(typeof MediaRecorder !== 'undefined' && 'captureStream' in HTMLCanvasElement.prototype);
     $('r-trial').textContent = trialHeading(trial);
     $('r-line').replaceChildren(...lines.map((l) => Object.assign(document.createElement('span'), { textContent: l })));
     if (challenge) {
@@ -256,8 +272,8 @@ async function main() {
   };
 
   $('challenge-btn').addEventListener('click', async () => {
-    if (!round.finished) return;
-    const rec = recordOf(round, sim);
+    if (!round.finished || !lastRecord) return;
+    const rec = lastRecord;
     const url = `${location.origin}${location.pathname}${challengeToHash({ v: rec.v, seed: rec.seed, inputs: [...rec.inputs] })}`;
     const status = $('share-status');
     const box = $<HTMLInputElement>('share-link');
@@ -278,7 +294,50 @@ async function main() {
     }
   });
 
+  $('video-btn').addEventListener('click', async () => {
+    const btn = $<HTMLButtonElement>('video-btn');
+    const status = $('share-status');
+    const v = await import('./share/video');
+    if (videoReady) {
+      const r = await v.saveBlob(videoReady.blob, videoReady.filename);
+      status.textContent = r === 'cancelled' ? '' : 'Video saved.';
+      return;
+    }
+    if (!lastRecord || exporting) return;
+    exporting = true;
+    btn.disabled = true;
+    $<HTMLButtonElement>('again').disabled = true;
+    status.textContent = 'Rendering video. Keep this tab visible.';
+    const res = await v.exportReplayVideo({
+      record: lastRecord,
+      sim,
+      caption: { trial: trialHeading(trial), score: `${round.impulse.toFixed(1)} N·s`, lines: lastLines },
+      onProgress: (p: number) => (status.textContent = `Rendering video. ${Math.round(p * 100)}%`),
+    });
+    exporting = false;
+    btn.disabled = false;
+    $<HTMLButtonElement>('again').disabled = false;
+    if (res.ok) {
+      videoReady = { blob: res.blob, filename: res.filename };
+      btn.textContent = 'Save video (ready)';
+      status.textContent = `Video ready, ${(res.blob.size / 1e6).toFixed(1)} MB. Press the button again to save it.`;
+    } else {
+      status.textContent = res.error.code === 'aborted' ? '' : `Video not available. ${res.error.message}`;
+    }
+  });
+
+  // Keyboard play: arrows pick direction and level, Enter applies.
+  const kbText = () => {
+    const lv = describeLevel(item, kb.level);
+    return `${ITEM_LABEL[item]}: direction ${kb.angle}°${lv ? `, ${lv}` : ''}. Arrows adjust, Enter applies.`;
+  };
+  const kbShow = () => {
+    kb.touched = true;
+    $('kb').hidden = false;
+    $('kb').textContent = kbText();
+  };
   const again = () => {
+    if (exporting) return;
     aim.enabled = true;
     start();
   };
@@ -288,6 +347,33 @@ async function main() {
       const id = ITEM_ORDER[Number(e.key) - 1];
       if (id && round.canAct && !shownResult) selectItem(id);
       return;
+    }
+    if (!shownResult && round.canAct && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const arrows: Record<string, () => void> = {
+        ArrowLeft: () => (kb.angle = (kb.angle + ANGLE_STEP + 360) % 360),
+        ArrowRight: () => (kb.angle = (kb.angle - ANGLE_STEP + 360) % 360),
+        ArrowUp: () => (kb.level = Math.min(1, Math.round((kb.level + LEVEL_STEP) * 10) / 10)),
+        ArrowDown: () => (kb.level = Math.max(0.1, Math.round((kb.level - LEVEL_STEP) * 10) / 10)),
+      };
+      const onButton = document.activeElement?.tagName === 'BUTTON';
+      if (arrows[e.key]) {
+        e.preventDefault();
+        arrows[e.key]!();
+        kbShow();
+        return;
+      }
+      if (kb.touched && (e.key === 'f' || e.key === 'F' || ((e.key === 'Enter' || e.key === ' ') && !onButton))) {
+        e.preventDefault();
+        const id = sim.model.body('robot/torso_link').id;
+        const torso = [sim.data.xpos[3 * id]!, sim.data.xpos[3 * id + 1]!, sim.data.xpos[3 * id + 2]!] as const;
+        if (round.schedule(keyboardIntervention(item, kb.angle, kb.level, torso))) {
+          started = true;
+          $('hint').hidden = true;
+          renderPips();
+          syncBar();
+        }
+        return;
+      }
     }
     if (e.key === 'r' || e.key === 'R' || (shownResult && (e.key === 'Enter' || e.key === ' ') && document.activeElement?.tagName !== 'BUTTON')) {
       e.preventDefault();
@@ -326,7 +412,7 @@ async function main() {
       busy = false;
     }
     if (round.finished) acc = 0;
-    if (round.finished && shownResult && round.status === 'fell' && history.length > 2) {
+    if (round.finished && shownResult && round.status === 'fell' && history.length > 2 && !reduceMotion.matches) {
       // slow-motion loop of the fall behind the result panel
       const [a, b] = replayRange();
       replayT += ((now - lastFrame) / 1000) * config.sim.policyHz * REPLAY_SLOW;

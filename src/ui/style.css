@@ -100,3 +100,6 @@ svg.aim.weak { opacity: .4; }
 @media (max-width: 760px) { #challenge { top: auto; bottom: calc(max(14px, env(safe-area-inset-bottom)) + 4px); max-width: calc(100vw - 32px); } }
 #share-status:empty { display: none; }
 #share-status { min-height: 0; }
+
+#kb { background: var(--black); color: var(--paper); border: 2px solid var(--black); padding: 8px 14px; font-weight: 700; font-size: 14px; letter-spacing: .02em; text-align: center; max-width: 100%; }
+#kb[hidden] { display: none; }

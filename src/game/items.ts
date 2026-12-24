@@ -36,7 +36,9 @@ const unit = (x: number, y: number): [number, number] => {
 const yawQuat = (yaw: number): [number, number, number, number] => [r3(Math.cos(yaw / 2)), 0, 0, r3(Math.sin(yaw / 2))];
 
 export const pushOf = (body: string, dir: readonly [number, number], strength01: number): NewIntervention => {
-  const [dx, dy] = unit(dir[0], dir[1]);
+  const n = Math.sqrt(dir[0] * dir[0] + dir[1] * dir[1]) || 1;
+  const dx = dir[0] / n; // not rounded: rounding the direction first could push the force over the cap
+  const dy = dir[1] / n;
   const F = Math.min(1, Math.max(0, strength01)) * config.push.maxForce;
   // Round down, never up, so the rounded force can never exceed the cap (it would break the score limit).
   const fl = (v: number) => Math.trunc(v * 1000) / 1000;
