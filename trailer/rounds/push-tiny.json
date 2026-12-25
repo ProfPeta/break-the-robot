@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 18368, "inputs": [{"kind": "push", "body": "robot/left_ankle_roll_link", "force": [80, 0, 0], "ticks": 6, "tick": 296}], "result": "fell", "fallTick": 364, "score": 9.6, "finalHash": "1d8c2a07"}

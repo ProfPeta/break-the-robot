@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 72799, "inputs": [{"kind": "wind", "dir": [0.317, -0.948], "peak": 110, "ticks": 50, "tick": 185}], "result": "fell", "fallTick": 261, "score": 20, "finalHash": "9b4f2eda"}

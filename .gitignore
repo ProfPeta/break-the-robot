@@ -8,5 +8,6 @@ reference/
 playwright-report/
 test-results/
 trailer/work/
+trailer/out/
 .venv/
 __pycache__/

@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 82136, "inputs": [{"kind": "throw", "item": "cake", "pos": [3.799, 1.685, 1.056], "vel": [-5.904, -5.4, 0.893], "spin": [0, 1, 0], "tick": 182}], "result": "fell", "fallTick": 251, "score": 18, "finalHash": "001fea1e"}

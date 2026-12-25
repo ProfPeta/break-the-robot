@@ -82,6 +82,13 @@ export class Viewer {
   private readonly shadowFocus = new THREE.Vector3();
   private lastDraw = 0;
   private disposed = false;
+  /**
+   * Trailer hooks (offline rendering, never set by the game). `cameraRig` replaces the follow camera: it gets the pelvis
+   * position and must set the camera's position, look-at and field of view, and the focus point (`target`) the floor and
+   * the shadow box follow. `drawDt` replaces the wall clock for the wind streaks (seconds per drawn frame).
+   */
+  cameraRig: ((pelvis: THREE.Vector3, camera: THREE.PerspectiveCamera, focus: THREE.Vector3) => void) | null = null;
+  drawDt: number | null = null;
 
   constructor(private readonly host: HTMLElement, sim: Sim, opts: ViewerOptions = {}) {
     this.fixedSize = opts.fixedSize ?? null;
@@ -448,20 +455,24 @@ export class Viewer {
     this.easeInsets();
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
-    this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), 0.08);
+    const rig = this.cameraRig;
+    if (rig) rig(pelvis, this.camera, this.target);
+    else this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), 0.08);
     // a narrow or covered screen sees little of the floor ahead: pull the camera back, and look a little ahead of the robot
     // (the offscreen video viewer keeps its fixed framing: pulled back by the aspect only)
     const { back, ahead } = this.fixedSize ? { back: Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect)), ahead: 0 } : this.framing();
     const k = this.cameraScale;
     this.aheadK += (this.aheadTarget - this.aheadK) * 0.08;
     const lookX = this.target.x + ahead * this.aheadK;
-    this.camera.position.set(lookX + 1.1 * back * k, this.target.y - 3.7 * back * k, 1.5 + 0.4 * (back - 1));
-    this.camera.lookAt(lookX, this.target.y, this.target.z);
+    if (!rig) {
+      this.camera.position.set(lookX + 1.1 * back * k, this.target.y - 3.7 * back * k, 1.5 + 0.4 * (back - 1));
+      this.camera.lookAt(lookX, this.target.y, this.target.z);
+    }
     this.floorFollow();
     const now = performance.now();
     if (Viewer.offscreen > 0) this.governor?.hold();
     else this.governor?.sample(now - this.lastDraw);
-    const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
+    const dt = this.drawDt ?? Math.min(0.1, (now - this.lastDraw) / 1000);
     this.lastDraw = now;
     const ws = this.windState;
     this.wind.update(dt, ws?.dir ?? [1, 0], ws ? windShape(ws.age + alpha, ws.total) : 0, this.target);

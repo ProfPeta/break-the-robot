@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 19123, "inputs": [{"kind": "place", "item": "banana", "x": 3.882, "y": -0.125, "quat": [0.266, 0, 0, 0.964], "tick": 313}], "result": "fell", "fallTick": 329, "score": 24, "finalHash": "5aea2330"}

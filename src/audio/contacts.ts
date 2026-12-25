@@ -258,8 +258,11 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
   const vb: number[] = [0, 0, 0];
 
   const n = d.ncon;
+  // One accessor per call, freed after the loop: every `d.contact` access allocates ~2.5 KB of WASM heap that is never
+  // returned unless the accessor is deleted (per contact and tick it ran the 2 GB heap out within a few dozen rounds).
+  const contactList = d.contact;
   for (let i = 0; i < n; i++) {
-    const c = d.contact.get(i);
+    const c = contactList.get(i);
     if (!c) continue;
     const g1 = c.geom1, g2 = c.geom2, dim = c.dim, addr = c.efc_address, excl = c.exclude;
     let pos: number[] | null = null;
@@ -353,6 +356,8 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
       a.pos = [pos[0]!, pos[1]!, pos[2]!];
     }
   }
+
+  contactList.delete();
 
   // Remember velocities for the next step.
   prev.cvel.set(cvel);

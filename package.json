@@ -17,7 +17,9 @@
     "test": "vitest run",
     "test:e2e": "playwright test",
     "fixtures": "cd tools && uv run python make_sim_model.py && PYTHONPATH=. uv run python make_fixtures.py",
-    "test:all": "npm run typecheck && npm test && npm run test:e2e"
+    "test:all": "npm run typecheck && npm test && npm run test:e2e",
+    "trailer": "PATH=\"$PWD/.tools/bin:$PATH\" node scripts/trailer-render.mjs",
+    "trailer:check": "PATH=\"$PWD/.tools/bin:$PATH\" node scripts/trailer-check.mjs"
   },
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",

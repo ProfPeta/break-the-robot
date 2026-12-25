@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 24243, "inputs": [{"kind": "vacuum", "x": 3.517, "y": -0.491, "heading": [-0.966, 0.26], "speed": 2.5, "ticks": 400, "tick": 122}], "result": "fell", "fallTick": 257, "score": 14, "finalHash": "77bea32f"}

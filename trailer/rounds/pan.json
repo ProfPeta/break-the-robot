@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 84483, "inputs": [{"kind": "throw", "item": "pan", "pos": [1.144, 2.349, 0.9], "vel": [3.1, -9.51, -1.245], "spin": [0, 0, 12], "tick": 167}], "result": "fell", "fallTick": 203, "score": 14, "finalHash": "291366cb"}

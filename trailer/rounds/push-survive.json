@@ -1,0 +1,1 @@
+{"v": "0.2.0", "level": 0, "seed": 62437, "inputs": [{"kind": "push", "body": "robot/torso_link", "force": [429.995, 166.124, 0], "ticks": 6, "tick": 359}], "result": "survived", "fallTick": null, "score": 55.31634045175439, "finalHash": "9c9f2f48"}
