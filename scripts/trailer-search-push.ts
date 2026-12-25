@@ -14,7 +14,7 @@ import { advanceTo, trial } from './balance-lib';
 import { playTraced } from './trailer-lib';
 
 const N = Number(process.env.N ?? 300);
-const MODE = (process.env.MODE ?? 'tiny') as 'survive' | 'tiny';
+const MODE: string = (process.env.MODE ?? 'tiny') as 'survive' | 'tiny';
 const KEEP = Number(process.env.KEEP ?? 30);
 const out = resolve(import.meta.dirname, '../trailer/work/cand');
 mkdirSync(out, { recursive: true });

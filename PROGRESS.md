@@ -11,7 +11,10 @@
 
 - Levels engine (owner request, see DECISIONS.md and LEVELS.md): 12 levels in 4 chapters plus free play as level 0, `Scenario` in the sim (walking command, foot friction), level rules in `Round`, level id in records and `#c=` links (format 2, version 0.2.0), stars and unlocks in `progress.ts`, bot validation of every level, replay fixture with levels. Engine only: the level screens, the Round start call and the link button in `main.ts` are the UI side.
 
+- Release package, prepared and not published (nothing pushed, posted or uploaded): `README.md` (final), `docs/media/demo.gif` (8 s cut from the 16:9 trailer, 720 px, 15 fps, 3.7 MB, `scripts/make-demo-gif.sh`), `docs/media/social-preview.png` (1200x630 from a real trailer frame, `scripts/make-social-preview.mjs`), Open Graph / Twitter tags in `index.html` (the image tags are added at build time by `scripts/social-meta.mjs` once `publicUrl` is set), `LAUNCH.md` (3 X posts, a short thread, Show HN title and first comment, owner's checklist, alt texts).
+
 ## Next
+- Phase 9 only after the owner's explicit yes: fill the places listed in `LAUNCH.md` section 5 (README `**Play:**` line under `<!-- LIVE URL -->`, every `<URL>` and `<REPO URL>` in `LAUNCH.md`, `publicUrl` in `src/config.ts`), rebuild the trailer so its last card shows the URL, upload the social preview by hand in the repository settings, rewrite the git author email before the first push (see below). Posting stays with the owner.
 - Phase 4: Save video. Phase 5: look (real robot meshes), mobile polish, performance, accessibility.
 
 ## Known problems
