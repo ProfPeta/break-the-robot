@@ -15,14 +15,15 @@
 
 ## Next
 - Phase 9 only after the owner's explicit yes: fill the places listed in `LAUNCH.md` section 5 (README `**Play:**` line under `<!-- LIVE URL -->`, every `<URL>` and `<REPO URL>` in `LAUNCH.md`, `publicUrl` in `src/config.ts`), rebuild the trailer so its last card shows the URL, upload the social preview by hand in the repository settings, rewrite the git author email before the first push (see below). Posting stays with the owner.
-- Phase 4: Save video. Phase 5: look (real robot meshes), mobile polish, performance, accessibility.
 
 ## Known problems
 - Homebrew is broken on macOS 26.6 (not touched, see DECISIONS.md).
-- Viewer draws collision capsules only (placeholder look); real look is Phase 5.
 - A dev server (vite, port 5173) may be running in the background (pid in `.tools/vite.pid`); stop it when done.
 
 ## Before publishing (Phase 9 notes)
 - Git author/committer email in local history is private. Rewrite history with a neutral or GitHub noreply address and set the repo-local `user.email` before the first push (nothing is pushed yet).
 - Pages: set Settings > Pages > Source = GitHub Actions once; run the manual workflow.
-- Add a favicon (`<link rel="icon">`).
+
+## Verification state (honest)
+- Unit tests, typecheck and e2e pass in Chromium and Firefox; WebKit passes after the accessibility spec learned that Safari-like WebKit on macOS tabs through buttons with Option+Tab.
+- Never done: listening to the sound, music and trailer audio (only measured); testing on a real phone or in Safari; human playtests of the level par values (they come from bots); a musician proof-reading the transcribed scores.
