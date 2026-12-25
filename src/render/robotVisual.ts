@@ -110,7 +110,7 @@ export function robotMaterials(renderer: THREE.WebGLRenderer): RobotMaterials {
   const made: RobotMaterials = {
     shell: std({ color: '#e9e7e2', roughness: 0.34, metalness: 0 }),
     graphite: std({ color: '#2b2e32', roughness: 0.42, metalness: 0.2 }),
-    metal: std({ color: '#b4b7bc', roughness: 0.32, metalness: 0.95, envMapIntensity: 1 }, true),
+    metal: std({ color: '#a9adb3', roughness: 0.36, metalness: 0.95, envMapIntensity: 0.5 }, true),
     // double sided: the helmet's thin face frame is a single sheet in places and must not show the white lab through it
     rubber: std({ color: '#222326', roughness: 0.78, metalness: 0, side: THREE.DoubleSide }),
     accent: std({
@@ -189,6 +189,7 @@ export function buildBodyMeshes(data: RobotVisualData, bodyName: string, materia
     geo.computeBoundingSphere();
     const mesh = new THREE.Mesh(geo, group.material);
     mesh.castShadow = group.shadow && group.material !== materials.metal;
+    mesh.receiveShadow = true;
     meshes.push(mesh);
   }
   return meshes;

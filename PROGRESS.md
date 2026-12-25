@@ -9,6 +9,8 @@
 - Phase 3: nine interventions, item bar and gestures, balance measured (1500 random rounds, 240 greedy rounds), `BALANCE.md`.
 - Phase 4 (logic + most UI): records, replay hashes identical in Chromium/Firefox/WebKit (50 rounds), challenge links with validation, slow-motion replay, result lines (88 templates), sound effects, music. Missing: Save video button (in progress).
 
+- Levels engine (owner request, see DECISIONS.md and LEVELS.md): 12 levels in 4 chapters plus free play as level 0, `Scenario` in the sim (walking command, foot friction), level rules in `Round`, level id in records and `#c=` links (format 2, version 0.2.0), stars and unlocks in `progress.ts`, bot validation of every level, replay fixture with levels. Engine only: the level screens, the Round start call and the link button in `main.ts` are the UI side.
+
 ## Next
 - Phase 4: Save video. Phase 5: look (real robot meshes), mobile polish, performance, accessibility.
 

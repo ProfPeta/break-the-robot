@@ -7,6 +7,9 @@ import { resultLines, trialHeading, type ItemKind, type RoundSummary, type Side 
 import { Rng } from './sim/rng';
 import { challengeFromHash, challengeToHash } from './game/challenge';
 import { recordOf, replay } from './game/record';
+import { FREE_PLAY, LEVELS, levelById, levelFromHash, starsFor, type Level } from './game/levels';
+import { createProgressStore, type ResultSummary } from './game/progress';
+import { lockReason, renderLevelSelect } from './ui/levelSelect';
 import type { Sim } from './sim/sim';
 import { audio, unlockAudio } from './audio/context';
 import { installAudioGuard } from './audio/lifecycle';
@@ -57,6 +60,25 @@ const writeBest = (v: number) => {
     /* ignore */
   }
 };
+
+/** The level to resume on (the next one after a star, else the one last played). localStorage, never required. */
+const LAST_KEY = 'btr.level';
+const readLast = (): number | null => {
+  try {
+    const raw = localStorage.getItem(LAST_KEY);
+    return raw !== null && /^\d{1,2}$/.test(raw) ? Number(raw) : null;
+  } catch {
+    return null;
+  }
+};
+const writeLast = (id: number) => {
+  try {
+    localStorage.setItem(LAST_KEY, String(id));
+  } catch {
+    /* ignore */
+  }
+};
+const tenth = (x: number) => Math.round(x * 10) / 10;
 
 /** Puts a line icon in front of the label of a result button. */
 const withIcon = (btn: HTMLElement, inner: string) => btn.prepend(icon(inner, 20));
@@ -135,15 +157,20 @@ async function main() {
     el.replaceChildren(...(tag ? [parts[0]!, document.createTextNode(' '), parts[1]!] : parts));
     el.hidden = false;
   }
-  // Challenge from the URL: same seed, and the challenger's score to beat (found by replaying their inputs).
-  let challenge: { seed: number; target: number | null } | null = null;
+  const store = createProgressStore();
+  /** The level being played (0 = free play). */
+  let current: Level = FREE_PLAY;
+  // Challenge from the URL: the level (with its rules), the seed, and the challenger's score to beat (found by replaying their inputs).
+  let challenge: { level: Level; seed: number; target: number | null } | null = null;
   const parsed = challengeFromHash(location.hash);
   if (parsed && !parsed.ok) {
     banner('notice', null, `This challenge link cannot be used. ${parsed.reason}`);
   } else if (parsed?.ok) {
     const r = await replay(sim, parsed.value);
-    challenge = { seed: parsed.value.seed, target: r.round.status === 'fell' ? r.round.impulse : null };
-    banner('ticket', 'Challenge', challenge.target === null ? 'The previous subject remained upright. Do better.' : `Beat ${challenge.target.toFixed(1)} N·s.`);
+    const lv = levelById(parsed.value.level) ?? FREE_PLAY;
+    challenge = { level: lv, seed: parsed.value.seed, target: r.round.status === 'fell' ? r.round.impulse : null };
+    const where = lv.id ? `Level ${lv.id}. ` : '';
+    banner('ticket', 'Challenge', challenge.target === null ? `${where}The previous subject remained upright. Do better.` : `${where}Beat ${challenge.target.toFixed(1)} N·s.`);
   }
 
   // Pose history of the live round, for the slow-motion replay of the fall (no re-simulation needed).
@@ -212,6 +239,11 @@ async function main() {
   withIcon($('challenge-btn'), UI_ICON.link);
   withIcon($('video-btn'), UI_ICON.film);
   $('about-close').append(icon(UI_ICON.close, 24));
+  $('levels-close').append(icon(UI_ICON.close, 24));
+  $('levels-open').prepend(icon(UI_ICON.protocol, 24));
+  withIcon($('next'), UI_ICON.next);
+  withIcon($('levels-btn'), UI_ICON.protocol);
+  for (const sp of document.querySelectorAll('#r-stars .st')) sp.append(icon(UI_ICON.star, 28));
   // "Find me": plain links built from config.links; an entry with no url (or not https) is skipped
   const links = config.links.filter((l) => /^https:\/\//.test(l.url));
   if (links.length) {
@@ -280,8 +312,20 @@ async function main() {
     if (kb.touched) kbShow();
   }
   const syncBar = () => {
-    const can = round.canAct;
-    for (const b of buttons.values()) if (b.disabled === can) b.disabled = !can;
+    for (const [id, b] of buttons) {
+      const can = round.canUse(id);
+      if (b.disabled === can) b.disabled = !can;
+    }
+  };
+  /** Items a level does not allow stay on the bar but are struck out (the layout and the keys do not move). */
+  const markAllowed = () => {
+    for (const [id, b] of buttons) {
+      const ok = round.allows(id);
+      b.classList.toggle('n', !ok);
+      if (ok) b.removeAttribute('data-tip');
+      else b.dataset.tip = 'Not permitted';
+    }
+    if (!round.allows(item)) selectItem(ITEM_ORDER.find((id) => round.allows(id)) ?? 'push');
   };
   /** Tell the viewer which parts of the screen the UI covers, so the robot and the floor ahead stay in the free part. */
   const layout = () => {
@@ -314,9 +358,9 @@ async function main() {
 
   const pips = $('pips');
   const renderPips = () => {
-    pips.setAttribute('aria-label', `${round.remaining} of ${config.round.interventions} interventions left`);
+    pips.setAttribute('aria-label', `${round.remaining} of ${round.maxActions} interventions left`);
     pips.replaceChildren(
-      ...Array.from({ length: config.round.interventions }, (_, i) => {
+      ...Array.from({ length: round.maxActions }, (_, i) => {
         const el = document.createElement('i');
         if (i >= round.remaining) el.className = 'used';
         return el;
@@ -324,9 +368,37 @@ async function main() {
     );
   };
 
-  const start = (seed = challenge?.seed ?? fixedSeed ?? randomSeed()) => {
+  /** Header of the HUD and its par meter for the level being played (free play shows neither). */
+  const parScale = () => current.par.two * 1.5;
+  const setupHud = () => {
+    const lv = current;
+    const on = lv.id !== 0;
+    document.body.dataset.mode = on ? 'level' : 'free';
+    $('hud-kind').textContent = on ? 'Level' : 'Trial';
+    $('trial').textContent = String(on ? lv.id : trial);
+    $('hud-brief').hidden = !on;
+    $('hud-name').textContent = lv.title;
+    $('hud-text').textContent = lv.brief;
+    $('par').hidden = !on;
+    $('hud').querySelector('.max')!.textContent = `/ ${round.timeLimit} `;
+    if (on) {
+      const sc = parScale();
+      $('par-m3').style.left = `${(lv.par.three / sc) * 100}%`;
+      $('par-m2').style.left = `${(lv.par.two / sc) * 100}%`;
+      $('par-l3').style.left = `${(lv.par.three / sc) * 100}%`;
+      $('par-l2').style.left = `${(lv.par.two / sc) * 100}%`;
+      const tag = (n: number, v: number) => [`${n}`, Object.assign(document.createElement('span'), { className: 'w', textContent: ' stars' }), ` · ${v}`];
+      $('par-l3').replaceChildren(...tag(3, lv.par.three));
+      $('par-l2').replaceChildren(...tag(2, lv.par.two));
+    }
+  };
+
+  const start = (lv: Level = current) => {
+    current = lv;
     trial++;
-    round.start(seed);
+    if (lv.id === 0) round.start(challenge?.seed ?? fixedSeed ?? randomSeed());
+    else round.startLevel(lv);
+    writeLast(lv.id);
     viewer.reset(sim);
     history = [];
     snapPoses();
@@ -341,7 +413,8 @@ async function main() {
     $('result').hidden = true;
     $('dock').hidden = false;
     $('hint').hidden = started;
-    $('trial').textContent = String(trial);
+    setupHud();
+    markAllowed();
     renderPips();
     syncBar();
     layout();
@@ -353,7 +426,7 @@ async function main() {
 
   const aim = new Aim($('app'), viewer, sim, {
     item: () => item,
-    canAct: () => round.canAct,
+    canAct: () => round.canUse(item),
     onIntervention: (p) => {
       if (round.schedule(p)) {
         started = true;
@@ -362,6 +435,52 @@ async function main() {
         syncBar();
       }
     },
+  });
+
+  /** Move to another level (or free play): the challenge context ends, the progress stays. */
+  const go = (lv: Level) => {
+    if (exporting) return;
+    challenge = null;
+    aim.enabled = true;
+    start(lv);
+  };
+
+  // the level select: a modal dialog like About (Esc closes it, Tab stays inside, focus returns to what opened it)
+  const levelsPanel = $<HTMLDialogElement>('levels-panel');
+  let levelsOpener: HTMLElement = $('levels-open');
+  let picked = false;
+  const openLevels = (from: HTMLElement) => {
+    if (levelsPanel.open || aboutPanel.open) return;
+    levelsOpener = from;
+    renderLevelSelect({
+      store,
+      current: current.id,
+      onPick: (lv) => {
+        picked = true;
+        levelsPanel.close();
+        go(lv);
+      },
+      onFree: () => {
+        picked = true;
+        levelsPanel.close();
+        go(FREE_PLAY);
+      },
+    });
+    levelsPanel.showModal();
+    const here = levelsPanel.querySelector<HTMLElement>('[aria-current="true"]');
+    here?.focus({ preventScroll: true });
+    here?.scrollIntoView({ block: 'nearest' });
+  };
+  $('levels-open').addEventListener('click', () => openLevels($('levels-open')));
+  $('levels-btn').addEventListener('click', () => openLevels($('levels-btn')));
+  $('levels-close').addEventListener('click', () => levelsPanel.close());
+  levelsPanel.addEventListener('click', (e) => {
+    if (e.target === levelsPanel) levelsPanel.close();
+  });
+  levelsPanel.addEventListener('close', () => {
+    if (picked) (document.activeElement as HTMLElement | null)?.blur();
+    else if (!levelsOpener.hidden) levelsOpener.focus({ preventScroll: true });
+    picked = false;
   });
 
   const showResult = () => {
@@ -375,8 +494,11 @@ async function main() {
     const xm = sim.data.xmat;
     const tiltX = xm[sim.pelvisBody * 9 + 2]!; // where the pelvis's up axis leans: +x is forward, +y is left
     const tiltY = xm[sim.pelvisBody * 9 + 5]!;
+    const lv = current;
+    const isLevel = lv.id !== 0;
+    const heading = isLevel ? `Level ${lv.id}` : trialHeading(trial);
     const summary: RoundSummary = {
-      trial,
+      trial: isLevel ? lv.id : trial,
       won: fell,
       score: round.impulse,
       seconds: fell && round.fallTick !== null ? round.fallTick / config.sim.policyHz : round.seconds,
@@ -399,7 +521,7 @@ async function main() {
     $<HTMLButtonElement>('video-btn').disabled = false;
     $('share-progress').hidden = true;
     $('video-btn').hidden = !(typeof MediaRecorder !== 'undefined' && 'captureStream' in HTMLCanvasElement.prototype);
-    $('r-trial').textContent = trialHeading(trial);
+    $('r-trial').textContent = heading;
     // numbered observations; the last of the protocol lines is the verdict and is marked
     const li = (text: string, cls = '') => {
       const el = document.createElement('li');
@@ -422,18 +544,78 @@ async function main() {
     const outcome = $('r-outcome');
     outcome.textContent = fell ? 'Subject down' : 'Subject upright';
     outcome.className = fell ? 'tag down' : 'tag';
-    // best of the fell rounds this session, kept in sessionStorage only
-    const prevBest = readBest();
-    const isBest = fell && (prevBest === null || round.impulse < prevBest);
-    if (isBest) writeBest(round.impulse);
-    const best = isBest ? round.impulse : prevBest;
-    const bestLine = best === null ? 'Best this session: none yet.' : `Best this session: ${best.toFixed(1)} N·s.`;
+    // Free play: best of the fell rounds this session (sessionStorage only). A level: the best of the level, from the progress store.
+    const counted = isLevel && store.isUnlocked(lv); // a level reached by a challenge link while it is still locked is practice only
+    const rec: ResultSummary | null = counted ? store.recordResult(lv, round.status, round.impulse, round.used) : null;
+    const stars = isLevel ? (rec ? rec.stars : starsFor(lv, round.status, tenth(round.impulse), round.used)) : 0;
+    let best: number | null;
+    let isBest: boolean;
+    if (isLevel) {
+      best = store.best(lv);
+      isBest = rec?.isBest ?? false;
+    } else {
+      const prevBest = readBest();
+      isBest = fell && (prevBest === null || round.impulse < prevBest);
+      if (isBest) writeBest(round.impulse);
+      best = isBest ? round.impulse : prevBest;
+    }
+    const bestWhere = isLevel ? 'Best on this level' : 'Best this session';
+    const bestLine = best === null ? `${bestWhere}: none yet.` : `${bestWhere}: ${best.toFixed(1)} N·s.`;
     const bestBox = $('r-best');
     bestBox.replaceChildren(
-      Object.assign(document.createElement('span'), { className: 'bk', textContent: 'Best this session: ' }),
+      Object.assign(document.createElement('span'), { className: 'bk', textContent: `${bestWhere}: ` }),
       Object.assign(document.createElement('span'), { className: 'bv', textContent: best === null ? 'none yet' : `${best.toFixed(1)} N·s` }),
     );
     if (isBest) bestBox.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'New best' }));
+
+    // level result: the stars, the distance to par, what opened, and which button leads on
+    const starsEl = $('r-stars');
+    const rule = $('r-rule');
+    const unlock = $('r-unlock');
+    const nextLv = isLevel ? levelById(lv.id + 1) : null;
+    let ruleText = 'Lower is better.';
+    let unlockText = '';
+    if (isLevel) {
+      const imp = tenth(round.impulse);
+      ruleText =
+        !fell ? 'No star. The subject remained upright.'
+        : stars === 3 ? (imp === lv.par.three ? 'At par.' : `${(lv.par.three - imp).toFixed(1)} N·s under par.`)
+        : stars === 2 ? `${(imp - lv.par.three).toFixed(1)} N·s over par for 3 stars.`
+        : stars === 1 ? `${(imp - lv.par.two).toFixed(1)} N·s over par for 2 stars.`
+        : 'No star counted.';
+      if (!counted) unlockText = `Level ${lv.id} is still locked. This attempt is not recorded.`;
+      else if (rec && rec.newlyUnlocked.length) {
+        const ch = rec.newChapters.length ? `Chapter ${rec.newChapters[0]} opened. ` : '';
+        unlockText = `${ch}Level ${rec.newlyUnlocked[0]} unlocked.`;
+      } else if (fell && stars > 0 && nextLv && !store.isUnlocked(nextLv)) unlockText = `Level ${nextLv.id} stays locked. ${lockReason(store, nextLv)}.`;
+      else if (fell && stars > 0 && !nextLv && store.completed() === LEVELS.length) unlockText = 'Protocol complete. All twelve levels have a result.';
+    }
+    rule.textContent = ruleText;
+    unlock.hidden = !unlockText;
+    unlock.textContent = unlockText;
+    starsEl.hidden = !isLevel;
+    starsEl.setAttribute('aria-label', `${stars} of 3 stars`);
+    const slots = starsEl.querySelectorAll('.st');
+    slots.forEach((sl) => sl.classList.remove('on'));
+    for (let i = 0; i < stars; i++) {
+      // the stars light one after another once the slip has settled (at once with reduced motion)
+      if (reduceMotion.matches) slots[i]!.classList.add('on');
+      else setTimeout(() => slots[i]?.classList.add('on'), 260 + i * 110);
+    }
+    const nextOpen = isLevel && counted && fell && stars > 0 && !!nextLv && store.isUnlocked(nextLv);
+    const nextBtn = $<HTMLButtonElement>('next');
+    nextBtn.hidden = !nextOpen;
+    if (nextLv) setLabel(nextBtn, `Next level`);
+    const againBtn = $<HTMLButtonElement>('again');
+    againBtn.classList.toggle('secondary', nextOpen);
+    setLabel(againBtn, isLevel && !fell ? 'Retry' : 'Again');
+    $('levels-btn').hidden = !isLevel;
+    // an odd number of secondary buttons: the last one takes the whole row
+    const sec = Array.from(document.querySelectorAll<HTMLElement>('#result .actions button.secondary')).filter((b) => !b.hidden);
+    sec.forEach((b) => b.classList.remove('wide'));
+    if (sec.length % 2 === 1) sec[sec.length - 1]!.classList.add('wide');
+    // the resume point: the next level once this one has a star, else this level
+    if (isLevel) writeLast(nextOpen ? nextLv!.id : lv.id);
     const resultEl = $('result');
     resultEl.hidden = false;
     if (typeof CSSStartingStyleRule === 'undefined' && !reduceMotion.matches) {
@@ -446,18 +628,26 @@ async function main() {
     document.body.classList.add('is-result');
     viewer.setLookAhead(false);
     layout();
-    $('r-line').scrollTop = $('r-line').scrollHeight; // a long report scrolls inside the slip: keep the verdict (the last line) in view
-    setTimeout(layout, 240); // measure again once the entrance transition (scale 0.95 to 1) has finished
+    const list = $('r-line');
+    // a long report scrolls inside the slip: keep the verdict (the last line) in view, and let the keyboard reach the list only when it really scrolls
+    const syncList = () => {
+      list.scrollTop = list.scrollHeight;
+      if (list.scrollHeight > list.clientHeight + 1) list.setAttribute('tabindex', '0');
+      else list.removeAttribute('tabindex');
+    };
+    syncList();
+    setTimeout(() => { layout(); syncList(); }, 240); // measure again once the entrance transition (scale 0.95 to 1) has finished
     // the panel itself is silent; this is the one announcement of the outcome
     const spoken = Array.from($('r-line').children, (c) => c.textContent).join(' ');
-    $('announce').textContent = `${trialHeading(trial)}. ${spoken} ${round.impulse.toFixed(1)} newton-seconds used. Lower is better. ${bestLine}`;
-    $<HTMLButtonElement>('again').focus({ preventScroll: true });
+    const stand = isLevel ? `${stars} of 3 stars. ${ruleText} ${unlockText}` : 'Lower is better.';
+    $('announce').textContent = `${heading}. ${spoken} ${round.impulse.toFixed(1)} newton-seconds used. ${stand} ${bestLine}`;
+    (nextOpen ? nextBtn : againBtn).focus({ preventScroll: true });
   };
 
   $('challenge-btn').addEventListener('click', async () => {
     if (!round.finished || !lastRecord) return;
     const rec = lastRecord;
-    const url = `${location.origin}${location.pathname}${challengeToHash({ v: rec.v, seed: rec.seed, inputs: [...rec.inputs] })}`;
+    const url = `${location.origin}${location.pathname}${challengeToHash({ v: rec.v, level: rec.level, seed: rec.seed, inputs: [...rec.inputs] })}`;
     const status = $('share-status');
     const box = $<HTMLInputElement>('share-link');
     try {
@@ -497,7 +687,7 @@ async function main() {
     const res = await v.exportReplayVideo({
       record: lastRecord,
       sim,
-      caption: { trial: trialHeading(trial), score: `${round.impulse.toFixed(1)} N·s`, lines: lastLines },
+      caption: { trial: current.id ? `Level ${current.id}` : trialHeading(trial), score: `${round.impulse.toFixed(1)} N·s`, lines: lastLines },
       onProgress: (p: number) => {
         status.textContent = `Rendering video. ${Math.round(p * 100)}%`;
         prog.style.setProperty('--p', String(Math.max(0, Math.min(1, p))));
@@ -525,6 +715,7 @@ async function main() {
     kb.touched = true;
     $('kb').hidden = false;
     $('kb').textContent = kbText();
+    aim.showKeyboard(item, kb.angle, kb.level); // the arrow shows what Enter will do
   };
   const again = () => {
     if (exporting) return;
@@ -532,12 +723,16 @@ async function main() {
     start();
   };
   $('again').addEventListener('click', again);
+  $('next').addEventListener('click', () => {
+    const n = levelById(current.id + 1);
+    if (n && store.isUnlocked(n)) go(n);
+  });
   addEventListener('keydown', (e) => {
     // typing in the share-link field, or reading the About panel, is not game input
-    if ((e.target as HTMLElement | null)?.tagName === 'INPUT' || aboutPanel.open) return;
+    if ((e.target as HTMLElement | null)?.tagName === 'INPUT' || aboutPanel.open || levelsPanel.open) return;
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key >= '1' && e.key <= '9') {
       const id = ITEM_ORDER[Number(e.key) - 1];
-      if (id && round.canAct && !shownResult) selectItem(id);
+      if (id && round.canUse(id) && !shownResult) selectItem(id);
       return;
     }
     if (!shownResult && round.canAct && !e.ctrlKey && !e.metaKey && !e.altKey) {
@@ -561,6 +756,7 @@ async function main() {
         const id = sim.model.body('robot/torso_link').id;
         const torso = [sim.data.xpos[3 * id]!, sim.data.xpos[3 * id + 1]!, sim.data.xpos[3 * id + 2]!] as const;
         if (round.schedule(keyboardIntervention(item, kb.angle, kb.level, torso))) {
+          aim.clearKeyboard();
           started = true;
           $('hint').hidden = true;
           renderPips();
@@ -584,8 +780,17 @@ async function main() {
   let last = performance.now();
   let busy = false;
   let lastFrame = performance.now();
+  const parBar = $('par-bar');
+  const parM3 = $('par-m3');
+  const parM2 = $('par-m2');
   const frame = async (now: number) => {
     requestAnimationFrame(frame);
+    if (aboutPanel.open || levelsPanel.open) {
+      // a dialog is open: the round waits behind it
+      last = now;
+      lastFrame = now;
+      return;
+    }
     acc = Math.min(acc + ((now - last) / 1000) * speed, 0.25);
     last = now;
     if (!busy) {
@@ -649,9 +854,16 @@ async function main() {
     } else viewer.draw(round.finished ? 1 : acc / dt);
     lastFrame = now;
     $('impulse').textContent = round.impulse.toFixed(1);
-    const shownTime = Math.min(round.seconds, config.round.seconds);
+    const shownTime = Math.min(round.seconds, round.timeLimit);
     $('time').textContent = shownTime.toFixed(1);
-    timeBar.style.setProperty('--p', (shownTime / config.round.seconds).toFixed(4));
+    timeBar.style.setProperty('--p', (shownTime / round.timeLimit).toFixed(4));
+    if (current.id !== 0) {
+      // the par meter: the bar is the impulse so far; a star marker greys out once the impulse has passed it
+      const imp = tenth(round.impulse);
+      parBar.style.setProperty('--p', Math.min(1, round.impulse / parScale()).toFixed(4));
+      parM3.classList.toggle('lost', imp > current.par.three);
+      parM2.classList.toggle('lost', imp > current.par.two);
+    }
     syncBar();
     if (round.finished && !shownResult) showResult();
   };
@@ -663,7 +875,22 @@ async function main() {
     loading.classList.add('done');
     setTimeout(() => loading.remove(), 180);
   }
-  start();
+  // which level the page opens on: a challenge link's level, a #l= link, the level the player left off at, else the first one still open
+  const firstOpen = () => LEVELS.find((l) => store.isUnlocked(l) && store.stars(l) === 0) ?? LEVELS[0]!;
+  const opening = (): Level => {
+    if (challenge) return challenge.level;
+    const linked = levelFromHash(location.hash);
+    if (linked) {
+      if (linked.id === 0 || store.isUnlocked(linked)) return linked;
+      banner('notice', null, `Level ${linked.id} is locked. ${lockReason(store, linked)}.`);
+    }
+    if (fixedSeed !== null) return FREE_PLAY;
+    const last = readLast();
+    const lv = last === null ? null : levelById(last);
+    if (lv && (lv.id === 0 || store.isUnlocked(lv))) return lv;
+    return firstOpen();
+  };
+  start(opening());
   requestAnimationFrame(frame);
 
   // Test hook for Playwright: only with ?hook. Not used by the game itself.
@@ -690,6 +917,8 @@ async function main() {
         return out;
       },
       item: () => item,
+      store,
+      level: () => current.id,
       /** Web Audio state and the music, for the visibility test. */
       audio: () => ({ state: audio().ctx.state, nowPlaying: music.nowPlaying()?.title ?? null, armed: audioGuard.armed }),
       async headlessWalk(s: number, seconds: number) {

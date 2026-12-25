@@ -60,4 +60,11 @@ export const UI_ICON = {
   link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
   film: '<path d="M3 5h18v14H3z"/><path class="s" d="M10 9l5 3-5 3z"/>',
   close: '<path d="M5 5l14 14M19 5L5 19"/>',
+  // a checklist sheet: the protocol (level select)
+  protocol: '<path d="M5 3h14v18H5z"/><path d="M9 8h6M9 12h6M9 16h3"/>',
+  // a padlock
+  lock: '<path d="M5 11h14v10H5z"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+  next: '<path d="M4 12h14M13 7l5 5-5 5"/><path d="M21 5v14"/>',
+  // a five-point star; `.a` takes the fill (yellow when earned, paper when empty)
+  star: '<path class="a" d="M12 2.5l2.9 6.4 7 .7-5.3 4.7 1.6 6.9L12 17.5 5.8 21.2l1.6-6.9L2.1 9.6l7-.7z"/>',
 } as const;

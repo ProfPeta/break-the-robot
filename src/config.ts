@@ -11,7 +11,7 @@ export const config = {
     { name: 'X', handle: '@PetaProf', url: 'https://x.com/PetaProf' },
     { name: 'LinkedIn', handle: 'petr-mrazek', url: 'https://www.linkedin.com/in/petr-mrazek' },
   ],
-  version: '0.1.0',
+  version: '0.2.0',
   colors: {
     accent: '#FFD100',
     black: '#0A0A0A',

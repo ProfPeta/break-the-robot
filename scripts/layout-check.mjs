@@ -9,7 +9,7 @@ const out = process.argv[2] ?? '/private/tmp/claude-501/s/325640124344/scratchpa
 const only = process.argv[3];
 mkdirSync(out, { recursive: true });
 const BASE = process.env.BTR_URL ?? 'http://127.0.0.1:5173';
-const HASH = process.env.BTR_CHALLENGE ?? '#c=AQUwLjEuMAMBAEgA2c1dj-obAAYSjg';
+let HASH = process.env.BTR_CHALLENGE ?? '';
 const SIZES = [[390, 844], [360, 640], [844, 390], [1024, 768], [1440, 900]];
 const LONG = [
   'Trial 37. Subject encountered a frying pan.',
@@ -33,6 +33,32 @@ async function touchDrag(cdp, pts) {
 
 const browser = await chromium.launch({ channel: 'chrome' });
 const report = [];
+// a real level-2 challenge link, made the way a player makes it: fall the robot, press "Challenge a friend"
+async function makeHash() {
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const p = await c.newPage();
+  await p.addInitScript(() => {
+    localStorage.setItem('btr.progress', JSON.stringify({ v: 1, levels: { 1: { best: 15, stars: 3 } } }));
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__link = t; } }, configurable: true });
+  });
+  await p.goto(`${BASE}/?hook=1&speed=0.5`);
+  await p.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await p.waitForTimeout(1800);
+  for (let i = 0; i < 6 && (await p.locator('#result').isHidden()); i++) {
+    const q = await p.evaluate(() => window.btr.bodyScreen('robot/torso_link'));
+    await p.mouse.move(q.x, q.y); await p.mouse.down(); await p.mouse.move(q.x - 300, q.y, { steps: 6 }); await p.mouse.up();
+    await p.waitForTimeout(3000);
+  }
+  await p.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+  await p.waitForTimeout(800);
+  await p.locator('#challenge-btn').click();
+  await p.waitForFunction(() => window.__link, null, { timeout: 10000 });
+  const link = await p.evaluate(() => window.__link);
+  await c.close();
+  return link.slice(link.indexOf('#'));
+}
+if (!HASH) HASH = await makeHash();
+console.log('challenge hash', HASH);
 for (const [w, h] of SIZES) {
   if (only && only !== `${w}x${h}`) continue;
   const touch = w <= 844 && Math.min(w, h) < 500;
@@ -62,8 +88,8 @@ for (const [w, h] of SIZES) {
       const ahead1 = b.worldScreen(px + 1, py, 0);
       const ahead2 = b.worldScreen(px + 2, py, 0);
       return {
-        hud: q('#hud'), challenge: q('#challenge'), sound: all('#sound button, #about'), dock: q('#dock'), hint: q('#hint'), kb: q('#kb'),
-        items: q('#items'), itemBtns: all('#items button'), result: q('#result'), resultBtns: all('#result button'), status: q('#share-status'), link: q('#share-link'),
+        hud: q('#hud'), challenge: q('#challenge'), sound: all('#sound button, #levels-open, #about'), dock: q('#dock'), hint: q('#hint'), kb: q('#kb'),
+        items: q('#items'), itemBtns: all('#items button'), result: q('#result'), list: q('#r-line'), resultBtns: all('#result button'), status: q('#share-status'), link: q('#share-link'),
         robot: { feet, head, ahead1, ahead2 }, vw: innerWidth, vh: innerHeight, scrollW: document.documentElement.scrollWidth, scrollH: document.documentElement.scrollHeight,
       };
     });
@@ -83,12 +109,15 @@ for (const [w, h] of SIZES) {
         if (overlap(R[names[i]], R[names[j]])) issues.push(`OVERLAP ${names[i]} x ${names[j]}`);
       }
     for (const k of names) {
-      if (m.result && m.result.sh > m.result.ch + 1 && (k === 'status' || k === 'link')) continue;
+      
       const r = R[k];
       if (r.x < -1 || r.y < -1 || r.x + r.w > m.vw + 1 || r.y + r.h > m.vh + 1) issues.push(`OFFSCREEN ${k} ${JSON.stringify(r)}`);
     }
     // the result panel scrolls by design when its content is longer than the screen allows (report it as a note)
-    if (m.result && m.result.sh > m.result.ch + 1) notes.push(`result scrolls (${Math.round(m.result.sh)} > ${Math.round(m.result.ch)})`);
+    if (m.list && m.list.sh > m.list.ch + 1) notes.push(`observations scroll (${Math.round(m.list.sh)} > ${Math.round(m.list.ch)})`);
+    // every button of the slip must be inside it (it clips what does not fit) and on the screen
+    if (m.result) for (const b of m.resultBtns) if (b.y + b.height > m.result.y + m.result.height + 1 || b.y < m.result.y) issues.push(`RESULT BUTTON CLIPPED ${b.id}`);
+    if (m.list && m.list.ch < 30) issues.push(`OBSERVATIONS TOO SHORT ${Math.round(m.list.ch)}`);
     for (const [k, v] of Object.entries({ hud: m.hud, challenge: m.challenge, hint: m.hint, kb: m.kb })) {
       if (v && (v.sw > v.cw + 1 || v.sh > v.ch + 1)) issues.push(`CLIPPED ${k}`);
     }
@@ -107,27 +136,55 @@ for (const [w, h] of SIZES) {
     };
     if (/start|aim/.test(state) && rb.feet.y > bottom - 4) issues.push('ROBOT FEET UNDER UI');
     // the floor ahead matters while the robot walks (start, aim), not after it has fallen
-    if (/start|aim/.test(state) && rb.ahead1.y > bottom - 4) issues.push('FLOOR 1 m AHEAD UNDER UI');
+    if (/start|aim/.test(state) && rb.ahead1.y > bottom - 3) issues.push('FLOOR 1 m AHEAD UNDER UI');
     if (/start|aim/.test(state) && rb.ahead1.x > m.vw - 4) issues.push('FLOOR 1 m AHEAD OFF SCREEN');
     if (m.scrollW > m.vw || m.scrollH > m.vh) issues.push(`PAGE SCROLLS ${m.scrollW}x${m.scrollH}`);
     // is the robot under the HUD / banner?
     const robotBox = { x: rb.feet.x - 60, y: rb.head.y, w: 120, h: robotH };
-    for (const k of ['hud', 'challenge', 'sound0', 'sound1', 'sound2']) if (R[k] && overlap(R[k], robotBox)) issues.push(`ROBOT UNDER ${k}`);
+    for (const k of ['hud', 'challenge', 'sound0', 'sound1', 'sound2', 'sound3']) if (R[k] && overlap(R[k], robotBox)) issues.push(`ROBOT UNDER ${k}`);
     await page.screenshot({ path: `${out}/${tag}-${state}.png` });
     report.push({ viewport: tag, state, issues, info, notes });
     console.log(`${tag} ${state}: ${issues.length ? issues.join(' | ') : 'ok'}${notes.length ? ' [' + notes.join('; ') + ']' : ''}  ${JSON.stringify(info)}`);
   };
 
-  async function run(url, withChallenge) {
+  /** The level select: it must fit the screen, scroll inside itself, and every tile must be a real touch target. */
+  const measureDialog = async (state, opener) => {
+    await page.locator(opener).click();
+    await page.waitForTimeout(500);
+    const d = await page.evaluate(() => {
+      const r = (e) => { const b = e.getBoundingClientRect(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+      const sheet = document.querySelector('#levels-panel .sheet');
+      const tiles = [...document.querySelectorAll('#levels-panel .tile, #levels-panel .free')].map((t) => ({ ...r(t), n: t.dataset.level ?? 'free', sw: t.scrollWidth, cw: t.clientWidth }));
+      const clip = [...document.querySelectorAll('#levels-panel .tile .t, #levels-panel .tile .bv, #levels-panel .tile .why')].filter((e) => e.scrollWidth > e.clientWidth + 1).length;
+      const body = document.querySelector('#levels-panel .body');
+      return { sheet: r(sheet), tiles, clip, vw: innerWidth, vh: innerHeight, scrolls: body.scrollHeight > body.clientHeight + 1, hscroll: body.scrollWidth > body.clientWidth + 1 };
+    });
+    const issues = [];
+    if (d.sheet.x < 0 || d.sheet.y < 0 || d.sheet.x + d.sheet.w > d.vw + 1 || d.sheet.y + d.sheet.h > d.vh + 1) issues.push('DIALOG OFFSCREEN');
+    if (d.hscroll) issues.push('DIALOG SCROLLS SIDEWAYS');
+    if (d.clip) issues.push(`TILE TEXT CLIPPED x${d.clip}`);
+    for (const t of d.tiles) if (t.h < 44 || t.w < 44) issues.push(`SMALL TILE ${t.n} ${Math.round(t.w)}x${Math.round(t.h)}`);
+    await page.screenshot({ path: `${out}/${tag}-${state}.png` });
+    report.push({ viewport: tag, state, issues, info: {}, notes: [] });
+    console.log(`${tag} ${state}: ${issues.length ? issues.join(' | ') : 'ok'}  [dialog ${Math.round(d.sheet.w)}x${Math.round(d.sheet.h)}${d.scrolls ? ', scrolls inside' : ''}]`);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(250);
+  };
+
+  /** mode: 'free' (seed 3, free play), 'ch' (a challenge link), 'lv' (campaign: one level done, so level 2 opens: pushes only) */
+  async function run(mode) {
     if (page) await page.close();
     page = await ctx.newPage();
     cdp = await ctx.newCDPSession(page);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.goto(`${BASE}/?hook=1&seed=3&speed=0.5${withChallenge ? HASH : ''}`);
+    if (mode === 'lv') await page.addInitScript(() => localStorage.setItem('btr.progress', JSON.stringify({ v: 1, levels: { 1: { best: 15, stars: 3 } } })));
+    await page.goto(`${BASE}/?hook=1&speed=0.5${mode === 'lv' ? '' : '&seed=3'}${mode === 'ch' ? HASH : ''}`);
     await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
     await page.waitForTimeout(1800);
-    const pre = withChallenge ? 'ch-' : '';
+    const withChallenge = mode === 'ch';
+    const pre = mode === 'free' ? '' : `${mode}-`;
     await measure(`${pre}1-start`);
+    if (mode === 'lv') await measureDialog(`${pre}1b-select`, '#levels-open');
     const t = await page.evaluate(() => window.btr.bodyScreen('robot/torso_link'));
     // aim in progress
     const dx = Math.min(160, w * 0.35);
@@ -159,6 +216,7 @@ for (const [w, h] of SIZES) {
     await page.waitForTimeout(350); // the entrance transition (scale 0.95 to 1, 200 ms) must be over before measuring
     await page.waitForTimeout(900);
     await measure(`${pre}4-result`);
+    if (mode === 'lv') await measureDialog(`${pre}4b-select`, '#levels-btn');
     // the long report, the share status and the link field: the worst case for the panel
     await page.evaluate((lines) => {
       document.querySelector('#r-line').replaceChildren(...lines.map((l) => {
@@ -172,13 +230,14 @@ for (const [w, h] of SIZES) {
       document.querySelector('#share-status').textContent = 'Copy the link below.';
       const box = document.querySelector('#share-link');
       box.hidden = false;
-      box.value = location.origin + '/#c=AQUwLjEuMAMBAEgA2c1dj-obAAYSjg';
+      box.value = location.origin + '/#c=AgUwLjIuMAADAQBIANnNXY_qGwAGKeM';
     });
     await page.waitForTimeout(900);
     await measure(`${pre}5-result-long`);
   }
-  await run(BASE, false);
-  await run(BASE, true);
+  await run('free');
+  await run('ch');
+  await run('lv');
   if (errors.length) console.log(tag, 'PAGE ERRORS', errors);
   await ctx.close();
 }

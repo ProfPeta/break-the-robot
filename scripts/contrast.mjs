@@ -72,10 +72,40 @@ const note = (state, list) => {
   }
 };
 
+const PROGRESS = JSON.stringify({ v: 1, levels: { 1: { best: 15, stars: 3 }, 2: { best: 40, stars: 1 }, 3: { best: 30, stars: 2 } } });
+async function pushDown(page) {
+  for (let i = 0; i < 6 && (await page.locator('#result').isHidden()); i++) {
+    const q = await page.evaluate(() => window.btr.bodyScreen('robot/torso_link'));
+    await page.mouse.move(q.x, q.y); await page.mouse.down(); await page.mouse.move(q.x - 300, q.y, { steps: 6 }); await page.mouse.up();
+    await page.waitForTimeout(3000);
+  }
+  await page.waitForSelector('#result:not([hidden])', { timeout: 60000 });
+  await page.waitForTimeout(1500); // the entrance (200 ms) and the star reveal are over
+}
+// a real level-2 challenge link, made the way a player makes it
+async function makeHash() {
+  const c = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  const p = await c.newPage();
+  await p.addInitScript((pr) => {
+    localStorage.setItem('btr.progress', pr);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__link = t; } }, configurable: true });
+  }, PROGRESS);
+  await p.goto(`${BASE}/?hook=1&speed=0.3`);
+  await p.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await p.waitForTimeout(1800);
+  await pushDown(p);
+  await p.locator('#challenge-btn').click();
+  await p.waitForFunction(() => window.__link, null, { timeout: 10000 });
+  const link = await p.evaluate(() => window.__link);
+  await c.close();
+  return link.slice(link.indexOf('#'));
+}
+const HASH = await makeHash();
+
 for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }]]) {
   const ctx = await browser.newContext({ viewport: vp });
   const page = await ctx.newPage();
-  await page.goto(`${BASE}/?hook=1&seed=3&speed=0.3#c=AQUwLjEuMAMBAEgA2c1dj-obAAYSjg`);
+  await page.goto(`${BASE}/?hook=1&seed=3&speed=0.3${HASH}`);
   await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
   await page.waitForTimeout(800);
   note(`${name} start`, await page.evaluate(pageFn));
@@ -103,7 +133,7 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
     box.value = location.href;
   });
   note(`${name} result`, await page.evaluate(pageFn));
-  for (const b of await page.locator('#result button:not(:disabled)').all()) {
+  for (const b of await page.locator('#result button:visible:not(:disabled)').all()) {
     await b.hover();
     await page.waitForTimeout(220); // past the 120 ms colour transition
     note(`${name} result hover`, await page.evaluate(pageFn));
@@ -130,6 +160,54 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
   await page.waitForTimeout(500);
   note(`${name} invalid link notice`, await page.evaluate(pageFn));
   await ctx.close();
+
+  // ---- levels ----
+  const fresh = async (url, progress) => {
+    const c = await browser.newContext({ viewport: vp });
+    if (progress !== null) await c.addInitScript((pr) => { if (!sessionStorage.getItem('seeded')) { localStorage.setItem('btr.progress', pr); sessionStorage.setItem('seeded', '1'); } }, progress);
+    const pg = await c.newPage();
+    await pg.goto(`${BASE}/${url}`);
+    await pg.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+    await pg.waitForTimeout(1500);
+    return [c, pg];
+  };
+  // a new player: level 1 HUD, the par labels, the Protocol button (hover and focus)
+  let [c2, pg] = await fresh('?hook=1&speed=0.3', null);
+  note(`${name} level 1 start`, await pg.evaluate(pageFn));
+  for (const b of await pg.locator('#levels-open, #about').all()) {
+    await b.hover(); await pg.waitForTimeout(220); note(`${name} protocol hover`, await pg.evaluate(pageFn));
+  }
+  // the level select: new player, locked tiles, hover on an open tile, the current tile
+  await pg.locator('#levels-open').click();
+  await pg.waitForTimeout(500);
+  note(`${name} select new player`, await pg.evaluate(pageFn));
+  for (const b of await pg.locator('#levels-panel button:not([aria-disabled="true"])').all()) {
+    await b.scrollIntoViewIfNeeded(); await b.hover(); await pg.waitForTimeout(220); note(`${name} select hover`, await pg.evaluate(pageFn));
+  }
+  await pg.keyboard.press('Escape');
+  // finish level 1: the result with stars, the unlock notice and the Next button
+  await pushDown(pg);
+  note(`${name} level result`, await pg.evaluate(pageFn));
+  for (const b of await pg.locator('#result button:visible:not(:disabled)').all()) {
+    await b.hover(); await pg.waitForTimeout(220); note(`${name} level result hover`, await pg.evaluate(pageFn));
+  }
+  await c2.close();
+  // mid campaign: stars, bests, a locked chapter; level 2 with items struck out
+  [c2, pg] = await fresh('?hook=1&speed=0.3', PROGRESS);
+  note(`${name} level 4 start`, await pg.evaluate(pageFn));
+  await pg.locator('#levels-open').click();
+  await pg.waitForTimeout(500);
+  note(`${name} select mid campaign`, await pg.evaluate(pageFn));
+  await pg.keyboard.press('Escape');
+  await c2.close();
+  // a level link: the ticket "Level N. Beat X"
+  [c2, pg] = await fresh(`?hook=1&speed=0.3${HASH}`, null);
+  note(`${name} level challenge`, await pg.evaluate(pageFn));
+  await c2.close();
+  // a link to a locked level: the quiet notice
+  [c2, pg] = await fresh('?hook=1&speed=0.3#l=7', null);
+  note(`${name} locked level notice`, await pg.evaluate(pageFn));
+  await c2.close();
 }
 await browser.close();
 

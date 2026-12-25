@@ -80,3 +80,11 @@ vacuum and wind. Every item wins in some situations, none wins in all.
 * Random "aiming" in the bots is not a human. Real play needs to be checked by hand in Phase 5.
 * Costs and model parameters change the hash of every recorded round; fixtures must be regenerated
   after any change (`npm run fixtures`, `scripts/make-replay-fixture.ts`).
+
+## Levels
+
+The 12 levels, their rules, par scores and the validation of each (stays up alone, bot wins >= 95%, par reachable, random
+play) are in `LEVELS.md`; the tool is `scripts/balance-levels.ts` (the look-ahead player of the tools above, made aware of
+heading, walking command and the level's item set and action limit, `scripts/levels-lib.ts`). Item prices are the ones in
+the table at the top of this file; the cheapest item is 14 N·s, so a 3-star par cannot be below 14 and one-action levels have
+bot medians on that floor.

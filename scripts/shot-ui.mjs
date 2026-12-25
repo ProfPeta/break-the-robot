@@ -13,7 +13,7 @@ const page = await ctx.newPage();
 const tag = `${w}x${h}${challenge ? '-ch' : ''}`;
 page.on('pageerror', (e) => console.log('PAGEERROR', e.message));
 page.on('console', (m) => m.type() === 'error' && console.log('CONSOLE', m.text()));
-await page.goto(`http://127.0.0.1:5173/?hook=1&seed=3&speed=0.5${challenge ? '#c=AQUwLjEuMAMBAEgA2c1dj-obAAYSjg' : ''}`);
+await page.goto(`http://127.0.0.1:5173/?hook=1&seed=3&speed=0.5${challenge ? '#c=AgUwLjIuMAADAQBIANnNXY_qGwAGKeM' : ''}`);
 await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
 await page.waitForTimeout(1500);
 await page.screenshot({ path: `${out}/${tag}-1-start.png` });

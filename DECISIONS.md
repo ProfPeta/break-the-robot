@@ -161,3 +161,82 @@ Not verified: real network speed (the 20 Mbit figure is Chrome's emulation), `De
   fall in a single frame (measured: every joint jumped 220-280 px). It now winds the recording back at 6x, plays the fall
   at 0.25x, holds on the end and winds back again.
 - Strongest push (96 N-s) can still launch and flip the robot in the air. That is the physics of a 2.7 m/s shove, left as is.
+
+## Levels and campaign (owner request, overrides "no levels in this version")
+
+- **Why:** the owner asked for something more competitive and with more added value than comparing how little force was
+  needed. The brief's "Not in this version: ... levels" is overridden for levels only. Still no server, accounts or
+  leaderboard (the brief forbids a backend): competition is stars, par scores, a campaign and a challenge link per level.
+- **Shape:** level 0 = free play (the old game, unchanged); 12 levels in 4 chapters of 3 (`src/game/levels.ts`, rules and
+  validation numbers in `LEVELS.md`). A level is a seed, a walking command, a floor-friction multiplier, an allowed item
+  set, an action limit (1..3), a time limit and two par scores. Nothing is scripted: levels only turn knobs of the same
+  physics. Every level has a fixed seed, so a score on level 7 is comparable between players.
+- **Stars:** 1 = the robot fell within the rules, 2 = impulse at or below `par.two`, 3 = at or below `par.three`. Compared on
+  the 0.1 N-s grid the screen shows. Par values come from the look-ahead bot: `par.three` about its median, `par.two` about twice that.
+- **Unlocks:** a level opens when the previous one has at least one star; the first level of a chapter also needs total stars
+  (chapters 2, 3, 4 need 4, 10, 17 of 9, 18, 27 available). Free play is always open.
+- **Scenario in the sim** (`Scenario` = command + friction): applied by `Sim.reset(seed, { scenario })`, restored by the next reset
+  (no scenario = default = free play), carried by `snapshot()/restore()` and covered by `hash()`. Friction scales the *feet* (their
+  geoms have a higher priority than the floor, so the floor's own friction never decides), 0.6 x multiplier. Below a multiplier of
+  about 0.3 the walking policy slips and falls on its own (measured: 0.2 falls in 20 of 20 seeds, 0.25 in 2 of 20), so levels use
+  0.5 at the lowest. The policy's trained command range is vx -0.5..1.0, vy -0.5..0.5, wz -1..1.
+- **Records and links:** `RoundRecord.level` and `Challenge.level`; link format byte 2, level byte after the version; `config.version`
+  0.2.0. The decoder enforces the level's rules (its fixed seed, at most `maxActions` inputs, only its items, ticks inside its time),
+  so a link cannot smuggle in a move the level forbids. Format-1 links are refused with the usual "unknown format" message.
+- **Progress:** `localStorage` key `btr.progress` (best impulse per level; stars follow the best), never throws, works in memory when
+  storage is blocked. Free play is not recorded.
+
+## Levels UI (entry, select, HUD, result, links)
+
+- **Entry and resume:** a new player lands on level 1, no menu. After that the page resumes on the last level played
+  (`localStorage` `btr.level`) if it is still open; otherwise the first open level with no star. Finishing a level writes the next
+  open level as the resume point. `?seed=N` stays free play with that seed (the older e2e specs and shared test links rely on it).
+  `#l=N` opens level N when it is unlocked, otherwise level 1 plus a quiet "Level N is locked" notice.
+- **Protocol button:** quiet, in the top bar beside About; free play is a row inside the select, not a mode switch on the main
+  screen. It sits after the item bar in the DOM and is placed by CSS (`position: fixed`, `--top-pad`, `--edge`, `--pw`) so the
+  Tab order test (music, mute, items, About) is unchanged. On phones it is a labelled third row under the sound controls, an icon
+  in the top row while the result shows.
+- **Select dialog:** a native `<dialog>` like About (Esc and backdrop close, focus returns to the opener). Opens focused on the
+  current level. Locked tiles are `aria-disabled` (still focusable so a screen reader can read the reason) and do nothing.
+  The reason comes from the engine data (`starsNeeded`, `unlock.after`), never hard-coded. One column of 44 px+ rows on phones.
+  A storage failure shows "Progress cannot be saved in this browser." and the game still works.
+- **The round pauses while a dialog is open** (About or Protocol): reading the select must not cost a level its clock.
+- **HUD:** level number, name and one-line brief; the impulse meter carries the two par marks (3 and 2 stars), which go grey and
+  dashed once the impulse has passed them. Meter scale is 1.5 x `par.two`. Pips and the time limit come from the level
+  (`round.maxActions`, `round.timeLimit`). On phones under 700 px tall the brief sentence and the ruler ticks are dropped
+  (name, par and limits stay) to leave the robot room.
+- **Items a level forbids** stay visible, struck out and disabled ("Not permitted"), not hidden: the player sees what a
+  richer level would offer, and the grid does not jump between levels. Keys 1-9 skip them; `round.canUse` is the one authority
+  (the aim code gets it too).
+- **Result slip:** stars appear one by one (260 ms, then 110 ms apart; at once with reduced motion), then the delta to par
+  ("X N-s under par" / "over par for 3 stars" / for 2 stars), NEW BEST, unlock notices (level, chapter, "stays locked. <reason>",
+  "Protocol complete"). The primary button is Next level when the robot fell, earned a star and the next level is open;
+  otherwise Again (Retry if the subject stayed upright, which earns no star). Again, Levels, Challenge, Save video are secondary.
+  Focus goes to the primary. On a short landscape screen the secondary buttons share one row.
+- **Challenge links:** the ticket reads "Level N. Beat X N-s." and the level's own rules load. A link to a level the player has
+  not unlocked is practice only: it is played with its rules, shown as "still locked, not recorded", and changes no progress.
+- **Free play** never reads or writes `btr.progress` (its session best lives in `sessionStorage` as before).
+
+## Real-time shadows and render quality (graphics pass)
+- **Sun shadow:** one directional key light casts a 2048 px PCF shadow map (`src/render/shadows.ts`). Its 5.6 m box rides on the robot
+  and is snapped to whole texels, so resting shadows never crawl. The light stands high (about 60 degrees) so the shadow of a thrown
+  item lies close under it: that shadow is the landing cue. A procedural 12-tap Vogel-disk filter replaces three's 5-tap block (about
+  2 cm penumbra); a unit test fails if a three upgrade changes the chunk it patches. The floor receives it through a `ShadowMaterial`
+  (light grey, 26 %); the robot and the items receive it too (self shadow). Bias -0.0003, normal bias 0.012: no acne, no peter-panning.
+- **Blobs:** only the feet, knees, pelvis and torso keep a contact blob (grounding under the sun's shadow, and a body lying down). Items
+  get a small one where they rest. Elbows and wrists have one only without the shadow map.
+- **Quality governor** (`src/render/quality.ts`): if the mean frame time stays above 24 ms for 1.5 s it steps down, never up: tier 1 =
+  1024 map and pixel ratio 1.5, tier 2 = no shadow map at all (blobs only, strengthened, and they follow thrown items so the landing cue
+  stays), pixel ratio 1.25. Pixel ratio is capped at 2 on tier 0. `?quality=0|1|2` pins a tier (tests, screenshots). The offscreen video
+  viewer always draws tier 0 and pauses the governor while it exists.
+- **Lighting:** no tone mapping (the yellow stays #FFD100); no extra rim light (it did not show on white). The satin metal pins were
+  blown out to white by the bright studio reflection; their reflection is now half as strong so they read as silver.
+
+## Aiming: what you see is what happens (measured, then fixed)
+- **Measured before** (`scripts/aim-measure.mjs`, 1280x800, real mouse, 16 screen directions from several starting points): the push direction was off by up to 27 degrees (mean 4.2, 10 of 45 drags over 5 degrees); 3 of 48 drags silently did nothing (a drag from the head whose end point lay above the horizon of the floor plane); a thrown item arrived 0.95 m from the robot's torso when pressed on it, 2.1 m for the knee, 5.4 m for the head (the aim point was the press unprojected on a fixed plane z = 1 m, and the camera is only about 10 degrees above the floor, so 10 cm of height is a metre of depth).
+- **Direction rule** (`src/game/aimMath.ts`): the world direction is the one that appears on screen, at the point the effect acts on (pushed body, robot for wind, throw target, vacuum start), as the drag vector. A projective map keeps straight lines straight, so this is exact for any drag length and never fails above the horizon. The arrow is drawn from that point, so the arrow is the effect.
+- **Pick** (`src/game/aim.ts`): the robot's outline is a set of screen segments (spine, head, arms, thighs, shins); a press snaps to the nearest one and then to the nearer body on it, at any distance (never nothing). A throw snaps to the pressed point on the robot within half a metre of it, else it aims at the floor under the pointer.
+- **Throws** are aimed at the pressed point and lead the walking robot by its velocity times the flight time; the preview shows the flight as dots and a ring where it arrives.
+- **Strength** is 0 at the minimum drag and rises in a straight line to full at 28 % of the short side (it used to jump from nothing to 50 N at 14 px). The label shows N·s; a drag that is too short says "Drag farther" while dragging and "Too short. Drag farther" after the release.
+- **Robustness:** a press that never got its release no longer blocks the next one; Escape is handled in the capture phase so nothing can swallow it; a release outside the window cancels a tap-floor item and still aims a drag.
+- **Keyboard:** the arrow keys now draw the same overlay (arrow, flight, marker), on the robot, so Enter does what the picture shows.

@@ -43,8 +43,10 @@
       <div id="app"></div>
       <div id="top">
         <div id="hud" role="group" aria-label="Round status" aria-live="off">
-          <div class="title">Trial <span id="trial">1</span></div>
+          <div class="title"><span id="hud-kind">Trial</span> <span id="trial">1</span></div>
+          <div class="row r-brief" id="hud-brief" hidden><b id="hud-name"></b><span id="hud-text"></span></div>
           <div class="row r-impulse"><span class="k">Impulse</span><span class="v"><span id="impulse">0.0</span> <small>N·s</small></span></div>
+          <div class="par" id="par" hidden aria-hidden="true"><div class="track"><i id="par-bar"></i><u id="par-m3"></u><u id="par-m2"></u></div><div class="lab"><span id="par-l3"></span><span id="par-l2"></span></div></div>
           <div class="row r-time"><span class="k">Time</span><span class="v"><span id="time">0.0</span> <small><span class="max">/ 20 </span>s</small></span></div>
           <div class="ruler" aria-hidden="true">
             <div class="track"><i id="time-bar"></i></div>
@@ -67,16 +69,20 @@
         <div class="head"><span class="ttl"><span id="r-trial">Trial 1</span><span class="sep" aria-hidden="true"> · </span><span>Result</span></span><span id="r-outcome" class="tag"></span></div>
         <div class="body">
           <p class="k">Observations</p>
-          <ol class="line" id="r-line" role="list"></ol>
+          <ol class="line" id="r-line" role="list" aria-label="Observations"></ol>
           <div class="score">
             <div class="fig"><b id="r-score">0.0</b><span class="unit">N·s used</span></div>
-            <p class="rule">Lower is better.</p>
+            <div class="stars" id="r-stars" hidden role="img"><span class="st"></span><span class="st"></span><span class="st"></span></div>
+            <p class="rule" id="r-rule">Lower is better.</p>
             <p id="r-best" class="best"></p>
           </div>
         </div>
+        <p id="r-unlock" class="unlock" hidden></p>
         <div class="actions">
+          <button id="next" type="button" hidden><span class="lbl">Next level</span></button>
           <button id="again" type="button"><span class="lbl">Again</span><kbd aria-hidden="true">R</kbd></button>
-          <button id="challenge-btn" type="button" class="secondary"><span class="lbl">Challenge a friend</span></button>
+          <button id="levels-btn" type="button" class="secondary" hidden><span class="lbl">Levels</span></button>
+          <button id="challenge-btn" type="button" class="secondary" aria-label="Challenge a friend"><span class="lbl">Challenge<span class="long"> a friend</span></span></button>
           <button id="video-btn" type="button" class="secondary" hidden><span class="lbl">Save video</span></button>
         </div>
         <p id="share-status" role="status"></p>
@@ -86,7 +92,19 @@
       <!-- read out once when a round ends; the visible result panel is not a live region, so its buttons stay silent -->
       <div id="announce" class="sr-only" role="status"></div>
       <!-- placed after the item bar so the Tab order stays: sound, items, About; CSS puts it beside the sound buttons -->
+      <button id="levels-open" type="button" class="lvbtn" data-tip="Levels" aria-haspopup="dialog"><span class="lbl">Protocol</span></button>
       <button id="about" type="button" class="ibtn" data-tip="About" aria-haspopup="dialog" aria-label="About this game"></button>
+      <dialog id="levels-panel" aria-labelledby="levels-title">
+        <div class="sheet">
+          <div class="head"><h2 id="levels-title">Protocol</h2><button id="levels-close" type="button" class="x" aria-label="Close"></button></div>
+          <div class="body">
+            <p id="lv-summary" class="sum"></p>
+            <p id="lv-note" class="fine" hidden></p>
+            <div id="lv-chapters"></div>
+            <button id="lv-free" type="button" class="free"><span class="n">Free play</span><span class="d">No protocol. Any item, three interventions, nothing recorded.</span></button>
+          </div>
+        </div>
+      </dialog>
       <dialog id="about-panel" aria-labelledby="about-title">
         <div class="sheet">
           <div class="head"><h2 id="about-title">About</h2><button id="about-close" type="button" class="x" aria-label="Close"></button></div>

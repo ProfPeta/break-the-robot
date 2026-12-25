@@ -68,17 +68,42 @@ const THROW_SPIN: Record<'ball' | 'cake' | 'fish' | 'pan', [number, number, numb
   ball: [0, 4, 0], cake: [0, 1, 0], fish: [0, 0, 9], pan: [0, 0, 12],
 };
 
+/** Seconds a thrown item flies from its start to the target (the speed is fixed per item). */
+export const throwTime = (item: 'ball' | 'cake' | 'fish' | 'pan'): number => THROW_RANGE / config.items[item].speed;
+
 /**
  * A throw that reaches `target` (x, y, z) travelling along `dir` (horizontal), starting THROW_RANGE
  * metres behind it. The item has a fixed speed, so the flight takes THROW_RANGE / speed seconds and
- * gravity is compensated: it arrives at `target` if nothing moves, which it does (the robot walks).
+ * gravity is compensated: it arrives at the target on time.
+ * `targetVel` (m/s, horizontal) leads a target that is moving: the item is aimed at where it will be on arrival.
+ * Everything is rounded to thousandths, because the numbers go into the record and the challenge link.
  */
-export const throwOf = (item: 'ball' | 'cake' | 'fish' | 'pan', target: readonly [number, number, number], dir: readonly [number, number]): NewIntervention => {
+export const throwOf = (
+  item: 'ball' | 'cake' | 'fish' | 'pan',
+  target: readonly [number, number, number],
+  dir: readonly [number, number],
+  targetVel: readonly [number, number] = [0, 0],
+): NewIntervention => {
   const [dx, dy] = unit(dir[0], dir[1]);
   const speed = config.items[item].speed;
-  const T = THROW_RANGE / speed;
+  const T = throwTime(item);
+  const tx = target[0] + targetVel[0] * T;
+  const ty = target[1] + targetVel[1] * T;
   const z0 = Math.max(0.9, target[2] + 0.2);
-  const pos: [number, number, number] = [r3(target[0] - dx * THROW_RANGE), r3(target[1] - dy * THROW_RANGE), r3(z0)];
+  const pos: [number, number, number] = [r3(tx - dx * THROW_RANGE), r3(ty - dy * THROW_RANGE), r3(z0)];
   const vel: [number, number, number] = [r3(dx * speed), r3(dy * speed), r3((target[2] - z0) / T + 0.5 * G * T)];
   return { kind: 'throw', item, pos, vel, spin: THROW_SPIN[item] };
+};
+
+/** The flight of a throw as world points, from its start to its arrival (no air drag, as in the sim). For the aim preview. */
+export const throwPath = (iv: NewIntervention, steps = 24): [number, number, number][] => {
+  if (iv.kind !== 'throw') return [];
+  const horizontal = Math.sqrt(iv.vel[0] * iv.vel[0] + iv.vel[1] * iv.vel[1]) || 1;
+  const T = THROW_RANGE / horizontal;
+  const out: [number, number, number][] = [];
+  for (let k = 0; k <= steps; k++) {
+    const t = (T * k) / steps;
+    out.push([iv.pos[0] + iv.vel[0] * t, iv.pos[1] + iv.vel[1] * t, iv.pos[2] + iv.vel[2] * t - 0.5 * G * t * t]);
+  }
+  return out;
 };

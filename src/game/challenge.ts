@@ -1,6 +1,8 @@
 /**
- * Challenge links: a round (version, seed, interventions with ticks) packed into a short URL-safe string
- * for the hash fragment, `#c=...`. No server, no DOM.
+ * Challenge links: a round (version, level, seed, interventions with ticks) packed into a short URL-safe string
+ * for the hash fragment, `#c=...`. No server, no DOM. The level (src/game/levels.ts, 0 = free play) carries the
+ * scenario, the item set, the action limit and the time, so a link works per level ("beat 31.2 N·s on level 7").
+ * The decoder enforces the level's rules: its fixed seed, at most `maxActions` inputs, only its items, ticks inside its time.
  *
  * GRID. Every real number on the wire is an integer count of thousandths (zigzag varint), and the decoder
  * returns `k / 1000`. The builders in `items.ts` already round every value they produce to 3 decimals with
@@ -12,7 +14,7 @@
  * silently breaking challenge replays. `quantizeChallenge` shows what a challenge becomes on the wire.
  *
  * Wire format (all integers LEB128 varints, `sv` = zigzag signed, "mm" = thousandths):
- *   format byte (1) | version: length byte + ASCII | seed uv | count byte
+ *   format byte (2) | version: length byte + ASCII | level byte | seed uv | count byte
  *   per input: kind byte (index in ITEM_ORDER) | tick delta uv | fields (below)
  *   push   body byte | force x,y,z sv(mm) | ticks uv
  *   wind   dir x,y sv(mm) | peak sv(mm) | ticks uv
@@ -27,11 +29,14 @@
 import { config } from '../config';
 import type { SimInput } from '../sim/sim';
 import { ITEM_ORDER, type ItemId } from './items';
+import { levelById, type Level } from './levels';
 import type { Intervention } from './round';
 
 export interface Challenge {
   /** Game version the challenge was made on. */
   v: string;
+  /** Level id, 0 = free play. Always set it (`record.level`): a link without it replays as free play. */
+  level: number;
   seed: number;
   inputs: Intervention[];
 }
@@ -43,7 +48,7 @@ export const PUSH_BODIES: readonly string[] = [
   'robot/torso_link', 'robot/pelvis', 'robot/left_knee_link', 'robot/right_knee_link', 'robot/left_ankle_roll_link', 'robot/right_ankle_roll_link',
 ];
 
-const FORMAT = 1;
+const FORMAT = 2;
 const GRID = 1000;
 /** A valid challenge is under 200 bytes (about 270 characters); anything longer is refused unread. */
 export const MAX_ENCODED_CHARS = 512;
@@ -62,7 +67,11 @@ const MAX_SPIN = 50;
 const CAP_SLACK = 1.002;
 const UNIT_TOL = 0.005;
 
-const MAX_TICK = Math.round(config.round.seconds * config.sim.policyHz) - 1;
+/** Last control step an input may carry in the given level (its time limit). */
+const maxTickOf = (level: Level): number => Math.round(level.seconds * config.sim.policyHz) - 1;
+/** Interventions a level allows (free play: the config's three). */
+const maxInputsOf = (level: Level): number => (level.id === 0 ? config.round.interventions : level.maxActions);
+const allows = (level: Level, item: ItemId): boolean => level.id === 0 || level.items.includes(item);
 
 /** Vector length with plain sqrt: Math.hypot may differ between browsers in the last bit, sqrt is exact IEEE. */
 const len = (...v: number[]): number => Math.sqrt(v.reduce((a, x) => a + x * x, 0));
@@ -188,6 +197,9 @@ export function serializeChallenge(c: Challenge): Uint8Array {
   if (c.v.length > MAX_VERSION_CHARS) throw new RangeError('version too long');
   w.byte(c.v.length);
   for (const ch of c.v) w.byte(ch.charCodeAt(0));
+  const level = levelById(c.level ?? 0);
+  if (!level) throw new RangeError(`unknown level ${String(c.level)}`);
+  w.byte(level.id);
   w.uv(c.seed);
   if (c.inputs.length > 255) throw new RangeError('too many inputs');
   w.byte(c.inputs.length);
@@ -247,22 +259,26 @@ export function parseChallengeBytes(bytes: Uint8Array): ChallengeResult {
     if (v !== config.version) {
       return { ok: false, reason: `This challenge was made on version ${v}; this game is version ${config.version}.` };
     }
+    const level = levelById(r.byte());
+    if (!level) return { ok: false, reason: 'Invalid challenge: unknown level.' };
     const seed = r.uv();
     if (seed > 0xffffffff) bad('seed out of range');
+    if (level.id !== 0 && seed !== level.seed) bad('seed does not belong to the level');
     const n = r.byte();
-    if (n > config.round.interventions) bad('too many interventions');
+    if (n > maxInputsOf(level)) bad('too many interventions');
     const inputs: Intervention[] = [];
     let tick = 0;
     for (let k = 0; k < n; k++) {
       const code = r.byte();
       const item = ITEM_ORDER[code];
       if (item === undefined) bad('unknown item');
+      if (!allows(level, item!)) bad('item not allowed in this level');
       tick += r.uv();
-      if (tick > MAX_TICK) bad('tick outside the round');
+      if (tick > maxTickOf(level)) bad('tick outside the round');
       inputs.push({ ...readInput(r, item!), tick } as Intervention);
     }
     if (!r.done) bad('trailing data');
-    const value: Challenge = { v, seed, inputs };
+    const value: Challenge = { v, level: level.id, seed, inputs };
     const again = serializeChallenge(value);
     if (again.length !== bytes.length || again.some((b, k) => b !== bytes[k])) bad('not in canonical form');
     return { ok: true, value };

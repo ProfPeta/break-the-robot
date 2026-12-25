@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { expect, test } from '@playwright/test';
 import { config } from '../src/config';
+import { levelPhysics } from '../src/game/levels';
 import type { ReplayFixture } from '../scripts/make-replay-fixture';
 
 const fixture = JSON.parse(readFileSync(resolve(import.meta.dirname, '../tests/fixtures/replay_rounds.json'), 'utf8')) as ReplayFixture;
@@ -26,8 +27,9 @@ const staleParts = (): string[] => {
   const now: Record<string, string> = {
     model: fnv(file('public/model/g1_sim.xml')),
     policy: fnv(file('public/model/policy.onnx')),
-    code: fnv(file('src/sim/sim.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts')),
+    code: fnv(file('src/sim/sim.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts', 'src/game/record.ts')),
     config: fnv(new TextEncoder().encode(JSON.stringify({ sim: c.sim, round: c.round, push: c.push, items: c.items, version: c.version }))),
+    levels: fnv(new TextEncoder().encode(JSON.stringify(levelPhysics()))),
   };
   return Object.keys(now).filter((k) => now[k] !== fixture.fingerprint[k]);
 };
@@ -85,7 +87,7 @@ test(`${COUNT} recorded rounds replay to the recorded hash in the browser engine
   }
   for (const o of bad) {
     const rec = rounds[o.index]!.record;
-    console.log(`[${info.project.name}] DIVERGED round ${o.index} (seed ${rec.seed}, ${rec.inputs.map((i) => i.kind).join('+') || 'no input'}, ${rec.result}): recorded ${rec.finalHash}, got ${o.hash}, first differing checkpoint at tick ${o.firstBadTick} (first input at tick ${rec.inputs[0]?.tick ?? '-'})`);
+    console.log(`[${info.project.name}] DIVERGED round ${o.index} (level ${rec.level}, seed ${rec.seed}, ${rec.inputs.map((i) => i.kind).join('+') || 'no input'}, ${rec.result}): recorded ${rec.finalHash}, got ${o.hash}, first differing checkpoint at tick ${o.firstBadTick} (first input at tick ${rec.inputs[0]?.tick ?? '-'})`);
   }
   expect(bad.map((o) => o.index), `diverging rounds in ${info.project.name}`).toEqual([]);
 });

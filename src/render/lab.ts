@@ -110,38 +110,63 @@ export function makeFloor(maxAniso: number): THREE.Mesh {
 
 /** A transparent plane over the floor that only shows shadows. */
 export function makeShadowCatcher(): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ color: '#000000', opacity: 0.22 }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ color: '#101418', opacity: 0.26 }));
   m.receiveShadow = true;
   m.position.z = 0.0005;
   m.name = 'shadow-catcher';
   return m;
 }
 
-/** The bodies that get a soft contact shadow, with its radius (m) and strength at the floor, and how high the body's own origin sits above its lowest point. */
-export const CONTACT_BODIES: readonly { name: string; radius: number; strength: number; lift: number }[] = [
-  { name: 'robot/left_ankle_roll_link', radius: 0.17, strength: 0.7, lift: 0.03 },
-  { name: 'robot/right_ankle_roll_link', radius: 0.17, strength: 0.7, lift: 0.03 },
-  { name: 'robot/left_knee_link', radius: 0.12, strength: 0.3, lift: 0.04 },
-  { name: 'robot/right_knee_link', radius: 0.12, strength: 0.3, lift: 0.04 },
-  { name: 'robot/pelvis', radius: 0.2, strength: 0.34, lift: 0.1 },
-  { name: 'robot/torso_link', radius: 0.24, strength: 0.34, lift: 0.1 },
-  { name: 'robot/left_elbow_link', radius: 0.1, strength: 0.26, lift: 0.03 },
-  { name: 'robot/right_elbow_link', radius: 0.1, strength: 0.26, lift: 0.03 },
-  { name: 'robot/left_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04 },
-  { name: 'robot/right_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04 },
+/** One soft blob under a body: radius (m) and strength at the floor, how high the body's own origin sits above its lowest point, and the height (m) at which it has faded out. */
+export interface BlobSpec { radius: number; strength: number; lift: number; fade: number; fadeNoMap?: number }
+/** `named` blobs belong to a body by name. `fallback` ones are only drawn when the shadow map is off (it gives them their shadow otherwise). */
+export interface NamedBlob extends BlobSpec { name: string; fallback?: boolean }
+
+/** The robot's bodies that get a contact blob. The feet, knees and pelvis ground the robot under the sun's shadow; the rest only matter without it. */
+export const CONTACT_BODIES: readonly NamedBlob[] = [
+  { name: 'robot/left_ankle_roll_link', radius: 0.17, strength: 0.62, lift: 0.03, fade: 0.5 },
+  { name: 'robot/right_ankle_roll_link', radius: 0.17, strength: 0.62, lift: 0.03, fade: 0.5 },
+  { name: 'robot/left_knee_link', radius: 0.12, strength: 0.26, lift: 0.04, fade: 0.5 },
+  { name: 'robot/right_knee_link', radius: 0.12, strength: 0.26, lift: 0.04, fade: 0.5 },
+  { name: 'robot/pelvis', radius: 0.2, strength: 0.3, lift: 0.1, fade: 0.5 },
+  { name: 'robot/torso_link', radius: 0.24, strength: 0.3, lift: 0.1, fade: 0.5 },
+  { name: 'robot/left_elbow_link', radius: 0.1, strength: 0.26, lift: 0.03, fade: 0.5, fallback: true },
+  { name: 'robot/right_elbow_link', radius: 0.1, strength: 0.26, lift: 0.03, fade: 0.5, fallback: true },
+  { name: 'robot/left_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04, fade: 0.5, fallback: true },
+  { name: 'robot/right_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04, fade: 0.5, fallback: true },
 ];
 
 /**
- * Soft blob shadows right under the robot's main bodies, growing and fading with their height above the floor. The shadow
- * map gives the crisp cast shadow; these give the contact darkening it cannot (feet on the ground, a body lying down).
- * One draw call: a quad per body, vertex alpha, a radial falloff texture.
+ * Blob of each item kind: a small contact darkening where it rests (the sun's shadow of a low item hides under it). Without
+ * the shadow map (`fadeNoMap`) it also follows a thrown item up to 2 m, so it still marks where the item will land.
+ */
+export const ITEM_BLOBS: Readonly<Record<string, BlobSpec>> = {
+  ball: { radius: 0.13, strength: 0.34, lift: 0.1, fade: 0.3, fadeNoMap: 2.2 },
+  cake: { radius: 0.17, strength: 0.3, lift: 0.05, fade: 0.3, fadeNoMap: 2.2 },
+  fish: { radius: 0.2, strength: 0.3, lift: 0.04, fade: 0.3, fadeNoMap: 2.2 },
+  pan: { radius: 0.2, strength: 0.3, lift: 0.03, fade: 0.3, fadeNoMap: 2.2 },
+  vacuum: { radius: 0.22, strength: 0.3, lift: 0.04, fade: 0.4 },
+  banana: { radius: 0.11, strength: 0.22, lift: 0.02, fade: 0.4 },
+  ice: { radius: 0.28, strength: 0.14, lift: 0.01, fade: 0.4 },
+};
+
+/**
+ * Soft blob shadows right under chosen bodies, growing and fading with their height above the floor. With the shadow map on
+ * they only add what it cannot (feet on the ground, a body lying down); with it off (the cheapest quality tier) they are the
+ * shadow, items included. One draw call: a quad per body, vertex alpha, a radial falloff texture.
  */
 export class ContactShadows {
   readonly object: THREE.Mesh;
   private readonly pos: THREE.BufferAttribute;
   private readonly col: THREE.BufferAttribute;
+  private readonly count: number;
+  /** Multiplies every blob's strength; 1 with the shadow map on. */
+  private gain = 1;
+  private fallbackOn = false;
 
-  constructor(private readonly count: number) {
+  constructor(private readonly specs: readonly (BlobSpec & { fallback?: boolean })[]) {
+    this.count = specs.length;
+    const count = this.count;
     const [c, g] = canvas(128, 128);
     const grad = g.createRadialGradient(64, 64, 0, 64, 64, 64);
     // smooth bell: dense in the middle, no visible edge
@@ -180,18 +205,25 @@ export class ContactShadows {
     this.object.position.z = 0.0012;
   }
 
-  /** `bodies`: world positions of the CONTACT_BODIES (same order), null for one that is hidden or missing. */
+  /** `shadowMap`: whether the sun's shadow map is drawing. Off, the blobs get stronger and the fallback ones switch on. */
+  setShadowMap(shadowMap: boolean): void {
+    this.fallbackOn = !shadowMap;
+    this.gain = shadowMap ? 1 : 1.45;
+  }
+
+  /** `bodies`: world positions of the blob bodies (same order as the specs), null for one that is hidden or missing. */
   update(bodies: readonly (THREE.Vector3 | null)[]): void {
     const p = this.pos.array as Float32Array;
     const c = this.col.array as Float32Array;
     for (let i = 0; i < this.count; i++) {
-      const spec = CONTACT_BODIES[i]!;
+      const spec = this.specs[i]!;
       const b = bodies[i];
       const h = b ? Math.max(0, b.z - spec.lift) : 99;
-      // fully there at the floor, gone at 0.5 m; wider as the body lifts (the shadow of a lit object softens)
-      const k = Math.max(0, 1 - h / 0.5);
-      const alpha = spec.strength * k * k;
-      const r = spec.radius * (1 + 1.2 * Math.min(h, 0.5));
+      // fully there at the floor, gone at `fade`; wider as the body lifts (the shadow of a lit object softens)
+      const fade = this.fallbackOn && spec.fadeNoMap ? spec.fadeNoMap : spec.fade;
+      const k = Math.max(0, 1 - h / fade);
+      const alpha = spec.fallback && !this.fallbackOn ? 0 : Math.min(0.85, spec.strength * this.gain * k * k);
+      const r = spec.radius * (1 + 0.6 * Math.min(h, fade) / fade);
       const x = b ? b.x : 0;
       const y = b ? b.y : 0;
       if (alpha < 0.004) {

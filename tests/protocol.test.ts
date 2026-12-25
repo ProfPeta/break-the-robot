@@ -183,6 +183,9 @@ describe('protocol: reports', () => {
       expect([...lineSet(s)].some((l) => sides[side].test(l)), side).toBe(true);
     }
     expect([...lineSet(summary({ interventionsUsed: 1 }))].some((l) => /Unused: 2/.test(l))).toBe(true);
+    // a level with two actions: one used leaves one, and with all used nothing is reported as unused
+    expect([...lineSet(summary({ interventionsUsed: 1, maxActions: 2 }))].some((l) => /Unused: 1/.test(l))).toBe(true);
+    expect([...lineSet(summary({ interventionsUsed: 1, maxActions: 1 }))].some((l) => /Unused: [1-9]/.test(l))).toBe(false);
     expect([...lineSet(summary({ score: 4.2, interventionsUsed: 2 }))].some((l) => /4\.2 N·s/.test(l))).toBe(true);
     expect([...lineSet(summary({ score: 88.8, interventionsUsed: 3 }))].some((l) => /88\.8 N·s/.test(l))).toBe(true);
     const two = summary({ interventionsUsed: 2, items: [

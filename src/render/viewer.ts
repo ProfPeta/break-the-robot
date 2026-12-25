@@ -1,7 +1,9 @@
 /** Draws the simulation. Reads state only; never writes to the sim. */
 import * as THREE from 'three';
 import type { Sim } from '../sim/sim';
-import { CONTACT_BODIES, ContactShadows, makeFloor, makeMarkings, makeShadowCatcher, WindStreaks, windShape } from './lab';
+import { type BlobSpec, CONTACT_BODIES, ContactShadows, ITEM_BLOBS, makeFloor, makeMarkings, makeShadowCatcher, WindStreaks, windShape } from './lab';
+import { QualityGovernor } from './quality';
+import { SHADOW_TIERS, SunShadow } from './shadows';
 import { createItemModel, itemKindOf, prepareItemModels } from './itemModels';
 import { buildBodyMeshes, loadRobotVisual, robotMaterials, robotVisualIfLoaded, type RobotVisualData } from './robotVisual';
 
@@ -38,6 +40,8 @@ const FIT_WIDTH_M = 1.6;
 const ROBOT_X_FRACTION = 0.26;
 
 export class Viewer {
+  /** Offscreen viewers alive (a video export): they share the main thread, so the live viewer's frame times say nothing about its own look then. */
+  private static offscreen = 0;
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
@@ -62,52 +66,51 @@ export class Viewer {
   private readonly onResize = () => this.resize();
   /** Capsule stand-ins of the robot's own bodies; replaced by the real meshes once they have loaded. */
   private readonly capsules: THREE.Mesh[] = [];
-  private readonly sun = new THREE.DirectionalLight('#ffffff', 1.8);
+  private readonly sun: SunShadow;
+  private readonly governor: QualityGovernor | null;
+  private tier = 0;
   private readonly floorMesh: THREE.Object3D;
   private readonly shadowCatcher: THREE.Object3D;
   private readonly followMarks: THREE.Object3D[];
   private readonly wind = new WindStreaks();
   /** Soft blob shadows under the robot's main bodies; `contactIds` are their body indices (-1: not in this model). */
-  private readonly contact = new ContactShadows(CONTACT_BODIES.length);
+  private readonly contact: ContactShadows;
   private readonly contactIds: number[] = [];
+  private readonly contactPos: (THREE.Vector3 | null)[] = [];
   /** The gust being drawn, as last seen in the live sim. */
   private windState: { dir: readonly [number, number]; age: number; total: number } | null = null;
+  private readonly shadowFocus = new THREE.Vector3();
   private lastDraw = 0;
   private disposed = false;
 
   constructor(private readonly host: HTMLElement, sim: Sim, opts: ViewerOptions = {}) {
     this.fixedSize = opts.fixedSize ?? null;
+    if (this.fixedSize) Viewer.offscreen++;
     this.cameraScale = opts.cameraScale ?? 1;
-    this.followY = opts.followY ?? false;
+    this.followY = opts.followY ?? true;
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
-    this.renderer.setPixelRatio(this.fixedSize ? 1 : Math.min(devicePixelRatio, 2));
+    // quality: the offscreen video viewer always draws at full quality; the live one starts there and steps down if frames run long
+    const forced = this.fixedSize ? null : new URLSearchParams(location.search).get('quality');
+    const startTier = forced !== null && /^[0-2]$/.test(forced) ? Number(forced) : 0;
+    this.renderer.setPixelRatio(this.fixedSize ? 1 : Math.min(devicePixelRatio, SHADOW_TIERS[startTier]!.pixelRatio));
     host.appendChild(this.renderer.domElement);
     this.scene.background = new THREE.Color('#ffffff');
     this.camera.up.set(0, 0, 1);
-    // bright and soft: a strong hemisphere fill, one directional light that also casts the shadow
+    // bright and soft: a strong hemisphere fill, one directional key light that also casts the shadow
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#d4d4d4', 1.35));
-    this.sun.position.set(3, -4, 6);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
-    const sc = this.sun.shadow.camera;
-    sc.left = sc.bottom = -2.5;
-    sc.right = sc.top = 2.5;
-    sc.near = 1;
-    sc.far = 16;
-    this.sun.shadow.bias = -0.0004;
-    this.sun.shadow.radius = 3;
-    this.scene.add(this.sun, this.sun.target);
+    this.sun = new SunShadow(SHADOW_TIERS[startTier]!);
+    this.scene.add(this.sun.light, this.sun.light.target);
     // the floor and the far background fade into the white (no horizon line, no sky colour)
     this.scene.fog = new THREE.Fog("#ffffff", 8, 32);
     const aniso = this.renderer.capabilities.getMaxAnisotropy();
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.tier = startTier;
+    this.governor = this.fixedSize || forced !== null ? null : new QualityGovernor(() => this.stepDown());
     this.floorMesh = makeFloor(aniso);
     this.shadowCatcher = makeShadowCatcher();
     const marks = makeMarkings(aniso);
     this.followMarks = [this.floorMesh, ...marks.follow];
-    this.scene.add(this.floorMesh, this.shadowCatcher, ...marks.follow, ...marks.fixed, this.wind.object, this.contact.object);
-
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
       const o = new THREE.Object3D();
@@ -123,13 +126,26 @@ export class Viewer {
       }
       if (name.startsWith('item_')) this.itemBody.add(b);
     }
+    const specs: (BlobSpec & { fallback?: boolean })[] = [];
     for (const c of CONTACT_BODIES) {
       try {
         this.contactIds.push(sim.model.body(c.name).id);
+        specs.push(c);
       } catch {
-        this.contactIds.push(-1);
+        /* a body this model does not have */
       }
     }
+    for (const b of this.itemBody) {
+      const spec = ITEM_BLOBS[itemKindOf(sim.model.body(b).name) ?? ''];
+      if (!spec) continue;
+      this.contactIds.push(b);
+      specs.push(spec);
+    }
+    this.contact = new ContactShadows(specs);
+    this.contact.setShadowMap(this.sun.enabled);
+    this.contactPos.length = specs.length;
+    this.scene.add(this.floorMesh, this.shadowCatcher, ...marks.follow, ...marks.fixed, this.wind.object, this.contact.object);
+    this.shadowCatcher.visible = this.sun.enabled;
     const mat = new THREE.MeshStandardMaterial({ color: '#d9d9d9', roughness: 0.6 });
     const accent = new THREE.MeshStandardMaterial({ color: '#FFD100', roughness: 0.5 });
     const itemMats = new Map<string, THREE.MeshStandardMaterial>();
@@ -166,6 +182,7 @@ export class Viewer {
       mesh.quaternion.set(g.quat[1], g.quat[2], g.quat[3], g.quat[0]);
       this.bodies[g.body]!.add(mesh);
       mesh.castShadow = true;
+      mesh.receiveShadow = true;
       if (!isItem) this.capsules.push(mesh);
       if (isItem) {
         mesh.userData.itemPrimitive = true;
@@ -325,9 +342,24 @@ export class Viewer {
     for (const o of this.followMarks) o.position.x = x;
     this.shadowCatcher.position.set(this.target.x, this.target.y, 0.0005);
     // the light and its shadow box ride along with the robot
-    this.sun.target.position.set(this.target.x, this.target.y, 0.4);
-    this.sun.position.set(this.target.x + 3, this.target.y - 4, 6.4);
-    this.sun.target.updateMatrixWorld();
+    this.sun.follow(this.shadowFocus.set(this.target.x, this.target.y, 0.4));
+  }
+
+  /** The frame-time governor found frames running long: switch to the next cheaper look. */
+  private stepDown(): void {
+    if (this.tier >= SHADOW_TIERS.length - 1) return;
+    const t = SHADOW_TIERS[++this.tier]!;
+    console.info(`render quality: tier ${this.tier} (frames ran long)`);
+    this.sun.setTier(t);
+    this.shadowCatcher.visible = this.sun.enabled;
+    this.contact.setShadowMap(this.sun.enabled);
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, t.pixelRatio));
+    this.resize();
+  }
+
+  /** The look in use: 0 full (2048 shadow map), 1 smaller map and pixel ratio, 2 no shadow map (blobs only). */
+  get qualityTier(): number {
+    return this.tier;
   }
 
   resize(): void {
@@ -360,10 +392,12 @@ export class Viewer {
 
   /** Release the GL context and the canvas (an offscreen viewer is not needed any more). */
   dispose(): void {
+    if (!this.disposed && this.fixedSize) Viewer.offscreen--;
     this.disposed = true;
     removeEventListener('resize', this.onResize);
     removeEventListener('orientationchange', this.onResize);
     this.resizeObserver?.disconnect();
+    this.sun.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
@@ -409,7 +443,8 @@ export class Viewer {
         }
       }
     }
-    this.contact.update(this.contactIds.map((id) => (id >= 0 ? this.bodies[id]!.position : null)));
+    for (let i = 0; i < this.contactIds.length; i++) this.contactPos[i] = this.bodies[this.contactIds[i]!]!.position;
+    this.contact.update(this.contactPos);
     this.easeInsets();
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
@@ -424,6 +459,8 @@ export class Viewer {
     this.camera.lookAt(lookX, this.target.y, this.target.z);
     this.floorFollow();
     const now = performance.now();
+    if (Viewer.offscreen > 0) this.governor?.hold();
+    else this.governor?.sample(now - this.lastDraw);
     const dt = Math.min(0.1, (now - this.lastDraw) / 1000);
     this.lastDraw = now;
     const ws = this.windState;

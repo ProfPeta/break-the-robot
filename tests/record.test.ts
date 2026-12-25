@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { challengeFromHash, challengeToHash, decodeChallenge, encodeChallenge } from '../src/game/challenge';
+import { levelById } from '../src/game/levels';
 import { recordOf, replay } from '../src/game/record';
 import { Round } from '../src/game/round';
 import type { Sim } from '../src/sim/sim';
@@ -27,6 +28,11 @@ describe('round records and replay (headless, Node)', () => {
     expect(rounds.length - fell).toBeGreaterThan(5);
   });
 
+  it('the 50 live rounds cover free play and all 12 levels', () => {
+    expect(new Set(rounds.map((r) => r.record.level))).toEqual(new Set(Array.from({ length: 13 }, (_, i) => i)));
+    for (const r of rounds) if (r.record.level > 0) expect(r.record.inputs.length).toBeLessThanOrEqual(levelById(r.record.level)!.maxActions);
+  });
+
   it('record -> replay gives the same final hash, result, fall tick, score and hash checkpoints for 50 rounds', async () => {
     let bad = 0;
     for (const { record, checkpoints } of rounds) {
@@ -51,7 +57,7 @@ describe('round records and replay (headless, Node)', () => {
       maxChars = Math.max(maxChars, s.length);
       const d = decodeChallenge(s);
       if (!d.ok) throw new Error(d.reason);
-      expect(d.value).toEqual({ v: record.v, seed: record.seed, inputs: record.inputs });
+      expect(d.value).toEqual({ v: record.v, level: record.level, seed: record.seed, inputs: record.inputs });
       const h = challengeFromHash(challengeToHash(record));
       expect(h).toEqual(d);
       const r = await replay(sim, d.value);

@@ -1,6 +1,7 @@
 /**
- * Generates tests/fixtures/replay_rounds.json: 50 rounds played LIVE through the real Round rules (random
- * seeds, 0-3 random interventions of all nine kinds, a mix of wins and losses), each with its RoundRecord
+ * Generates tests/fixtures/replay_rounds.json: 50 rounds played LIVE through the real Round rules (free play and
+ * all 12 levels, random seeds in free play, 0-3 random interventions of all nine kinds within each level's item set
+ * and action limit, a mix of wins and losses), each with its RoundRecord
  * and a hash checkpoint every 10 control steps. The vitest suite and e2e/replay.spec.ts (Chromium, Firefox,
  * WebKit) replay them and compare the hashes.
  *
@@ -12,12 +13,13 @@
  */
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { LEVELS, FREE_PLAY, levelPhysics, rulesOf, type Level } from '../src/game/levels';
 import { Round } from '../src/game/round';
 import { recordOf, type RoundRecord } from '../src/game/record';
 import { Rng } from '../src/sim/rng';
 import type { Sim } from '../src/sim/sim';
 import { createSim } from '../tests/helpers/assets';
-import { ITEMS, randomUse, robotPose } from './balance-lib';
+import { poseOf, randomUseFor } from './levels-lib';
 
 export const CHECKPOINT_EVERY = 10;
 export const ROUND_COUNT = 50;
@@ -48,8 +50,9 @@ export function fingerprint(cfg: unknown): Record<string, string> {
   return {
     model: fnv(file('public/model/g1_sim.xml')),
     policy: fnv(file('public/model/policy.onnx')),
-    code: fnv(file('src/sim/sim.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts')),
+    code: fnv(file('src/sim/sim.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts', 'src/game/record.ts')),
     config: fnv(text({ sim: c.sim, round: c.round, push: c.push, items: c.items, version: c.version })),
+    levels: fnv(text(levelPhysics())),
   };
 }
 
@@ -68,17 +71,22 @@ export async function generateRounds(sim: Sim, n = ROUND_COUNT, fixtureSeed = FI
   const quota = Math.round((n * FALL_QUOTA) / ROUND_COUNT);
   let fells = 0;
   for (let k = 0; out.length < n; k++) {
-    const seed = Math.floor(rng.next() * 4294967296) >>> 0;
-    const count = k < 4 ? k : Math.floor(rng.next() * 4); // 0..3 interventions; the first rounds cover each count
-    const moments = Array.from({ length: count }, () => 20 + Math.floor(rng.next() * 880)).sort((a, b) => a - b);
+    // The first four rounds are free play with 0..3 interventions; after that the rounds cycle through level 0 and the 12 levels.
+    const level: Level = k < 4 ? FREE_PLAY : (k % (LEVELS.length + 1) === 0 ? FREE_PLAY : LEVELS[(k % (LEVELS.length + 1)) - 1]!);
+    const rnd = Math.floor(rng.next() * 4294967296) >>> 0;
+    const seed = level.id === 0 ? rnd : level.seed;
+    const count = k < 4 ? k : Math.floor(rng.next() * (level.maxActions + 1)); // 0..maxActions interventions
+    const items = level.items;
+    const lastMoment = Math.max(100, level.seconds * 50 - 120);
+    const moments = Array.from({ length: count }, () => 20 + Math.floor(rng.next() * (lastMoment - 20))).sort((a, b) => a - b);
     const round = new Round(sim);
-    round.start(seed);
+    round.start(seed, rulesOf(level));
     const checkpoints: string[] = [];
     while (!round.finished) {
       while (moments.length && round.tick >= moments[0]!) {
         moments.shift();
-        const item = ITEMS[Math.floor(rng.next() * ITEMS.length)]!;
-        round.schedule(randomUse(item, robotPose(sim), rng));
+        const item = items[Math.floor(rng.next() * items.length)]!;
+        round.schedule(randomUseFor(item, poseOf(sim), rng));
       }
       await round.step();
       if (round.tick % CHECKPOINT_EVERY === 0) checkpoints.push(sim.hash());

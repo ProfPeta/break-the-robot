@@ -23,8 +23,9 @@ for (const [key, kind] of KEYS) {
     const list = await inputs(page);
     expect(list.length).toBe(1);
     expect(list[0]!.kind).toBe(kind);
+    // the intervention is applied at the next control step: wait for the score to show it (reading it at once is a race)
+    await expect.poll(() => page.evaluate(() => (window as any).btr.round.impulse as number)).toBeGreaterThan(0);
     const impulse = await page.evaluate(() => (window as any).btr.round.impulse as number);
-    expect(impulse).toBeGreaterThan(0);
     if (kind === 'push') expect(impulse).toBeLessThanOrEqual((config.push.maxForce * config.push.ticks) / config.sim.policyHz);
     else expect(impulse).toBe(config.items[key === '1' ? 'wind' : (['wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'] as const)[Number(key) - 2]!].cost);
   });

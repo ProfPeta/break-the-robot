@@ -1,12 +1,13 @@
 /**
  * A finished round as plain data, and its headless replay. No DOM.
  *
- * A round is fully determined by (game version, seed, interventions with their control-step ticks):
+ * A round is fully determined by (game version, level, seed, interventions with their control-step ticks):
  * `replay` re-runs it through the real `Round` class on any `Sim`, and the final `Sim.hash()` must equal
  * the recorded one. The live game, the challenge link, the trailer and the tests all use this.
  */
 import { config } from '../config';
 import type { Sim } from '../sim/sim';
+import { levelById, rulesOf } from './levels';
 import { Round, type Intervention } from './round';
 
 export type RoundResult = 'fell' | 'survived';
@@ -14,6 +15,8 @@ export type RoundResult = 'fell' | 'survived';
 export interface RoundRecord {
   /** Game version (config.version) the round was played on; a replay needs the same physics and numbers. */
   v: string;
+  /** Level id (src/game/levels.ts), 0 = free play. A level fixes the scenario, the item set, the action limit and the time. */
+  level: number;
   seed: number;
   /** Interventions in the order they were applied, each stamped with the control step it acts at. */
   inputs: Intervention[];
@@ -34,6 +37,7 @@ export function recordOf(round: Round, sim: Sim, version: string = config.versio
   if (!round.finished) throw new Error('recordOf: the round is not finished yet');
   return {
     v: version,
+    level: round.level,
     seed: round.seed,
     inputs: round.inputs.map((i) => structuredClone(i) as Intervention),
     result: round.status === 'fell' ? 'fell' : 'survived',
@@ -58,12 +62,15 @@ export interface ReplayResult {
 
 /**
  * Re-run a record on `sim` (headless, no rendering) through the real Round rules: `start(seed)`, every
- * input queued at exactly its tick with `scheduleAt`, stepping until the round is finished.
+ * input queued at exactly its tick with `scheduleAt`, stepping until the round is finished. The record's level
+ * (absent = free play) supplies the scenario, the action limit and the time, exactly as when it was played.
  * The sim is left in the final state of the round.
  */
 export async function replay(sim: Sim, record: Pick<RoundRecord, 'seed' | 'inputs'> & Partial<RoundRecord>, opts: ReplayOptions = {}): Promise<ReplayResult> {
   const round = new Round(sim);
-  round.start(record.seed);
+  const level = levelById(record.level ?? 0);
+  if (!level) throw new RangeError(`replay: unknown level ${String(record.level)}`);
+  round.start(record.seed, rulesOf(level));
   for (const i of record.inputs) round.scheduleAt({ ...i } as Intervention);
   while (!round.finished) {
     await round.step();

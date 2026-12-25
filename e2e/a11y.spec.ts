@@ -58,7 +58,7 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
     });
 
     test('result with the challenge banner and the share link field', async ({ page }) => {
-      await open(page, 'seed=3', '#c=AQUwLjEuMAMBAEgA2c1dj-obAAYSjg');
+      await open(page, 'seed=3', '#c=AgUwLjIuMAADAQBIANnNXY_qGwAGKeM');
       await expect(page.locator('#challenge')).toBeVisible();
       await scan(page, 'challenge banner');
       await finishRound(page);
@@ -69,6 +69,33 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
         box.value = location.href;
       });
       await scan(page, 'result');
+    });
+
+    test('levels: HUD with the par meter, the select dialog, and the level result', async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('btr.progress', JSON.stringify({ v: 1, levels: { 1: { best: 15, stars: 3 }, 2: { best: 40, stars: 1 } } })));
+      await open(page, 'speed=0.2'); // no seed: the campaign, resuming on level 3
+      await expect(page.locator('#par')).toBeVisible();
+      await scan(page, 'level start');
+      await page.locator('#levels-open').click();
+      await expect(page.locator('#levels-panel')).toBeVisible();
+      await page.waitForTimeout(400);
+      await scan(page, 'level select');
+      await page.keyboard.press('Escape');
+      await expect(page.locator('#levels-panel')).not.toBeVisible();
+      // level 3 may need more than one shove: push until the slip shows
+      for (let i = 0; i < 3 && (await page.locator('#result').isHidden()); i++) {
+        if (await page.evaluate(() => (window as any).btr.round.canAct)) {
+          const t = await torso(page);
+          await page.mouse.move(t.x, t.y);
+          await page.mouse.down();
+          await page.mouse.move(t.x - 300, t.y, { steps: 6 });
+          await page.mouse.up();
+        }
+        await page.waitForTimeout(3500);
+      }
+      await expect(page.locator('#result')).toBeVisible({ timeout: 60_000 });
+      await page.waitForTimeout(1200);
+      await scan(page, 'level result');
     });
   });
 }

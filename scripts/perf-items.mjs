@@ -16,7 +16,7 @@ await p.addInitScript(() => {
 });
 const cdp = await ctx.newCDPSession(p);
 await cdp.send('Emulation.setCPUThrottlingRate', { rate: +throttle });
-await p.goto('http://127.0.0.1:5173/?hook=1&seed=3');
+await p.goto(`http://127.0.0.1:5173/?hook=1&seed=3${process.env.QUERY ? '&' + process.env.QUERY : ''}`);
 await p.waitForFunction(() => window.btr?.ready, null, { timeout: 240000 });
 await p.waitForTimeout(1500);
 if (mode === 'items') {

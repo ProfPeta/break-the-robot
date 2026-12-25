@@ -4,6 +4,7 @@ import {
   MAX_ENCODED_CHARS, PUSH_BODIES, challengeFromHash, challengeToHash, decodeChallenge, encodeChallenge, parseChallengeBytes,
   quantizeChallenge, serializeChallenge, type Challenge,
 } from '../src/game/challenge';
+import { levelById, LEVELS } from '../src/game/levels';
 import { ITEM_ORDER, placeOf, pushOf, throwOf, vacuumOf, windOf } from '../src/game/items';
 import type { Intervention } from '../src/game/round';
 import { Rng } from '../src/sim/rng';
@@ -18,13 +19,14 @@ const uv = (n: number): number[] => {
 const sv = (n: number) => uv(n >= 0 ? 2 * n : -2 * n - 1);
 const mm = (v: number) => sv(Math.round(v * 1000));
 const ascii = (s: string) => [s.length, ...[...s].map((c) => c.charCodeAt(0))];
-const head = (o: { version?: string; seed?: number; count?: number } = {}) => [1, ...ascii(o.version ?? config.version), ...uv(o.seed ?? 5), o.count ?? 1];
+const head = (o: { version?: string; level?: number; seed?: number; count?: number } = {}) => [2, ...ascii(o.version ?? config.version), o.level ?? 0, ...uv(o.seed ?? 5), o.count ?? 1];
 const body = (...parts: number[][]) => Uint8Array.from(parts.flat());
 const KIND = Object.fromEntries(ITEM_ORDER.map((k, i) => [k, i])) as Record<string, number>;
 const okPush = (tickDelta = 10, f: [number, number, number] = [100, 0, 0], ticks = 6) => [KIND.push!, ...uv(tickDelta), 0, ...mm(f[0]), ...mm(f[1]), ...mm(f[2]), ...uv(ticks)];
 
 const sample = (): Challenge => ({
   v: config.version,
+  level: 0,
   seed: 123456789,
   inputs: [
     { ...pushOf('robot/pelvis', [0.3, -0.9], 0.62), tick: 100 },
@@ -41,14 +43,14 @@ describe('builders and the 3-decimal grid', () => {
       const item = ITEMS[k % ITEMS.length]!;
       const robot = { x: rng.range(-1, 14), y: rng.range(-1, 1), z: 0.75, vx: 0.6 };
       const iv = { ...randomUse(item, robot, rng), tick: Math.floor(rng.range(0, 999)) } as Intervention;
-      const c: Challenge = { v: config.version, seed: k, inputs: [iv] };
+      const c: Challenge = { v: config.version, level: 0, seed: k, inputs: [iv] };
       expect(quantizeChallenge(c)).toEqual(c);
       n++;
     }
     // tiny values and signs around zero, the places where rounding to -0 or 0 could differ
     for (const e of [0, 1e-4, -1e-4, 4e-4, -4e-4, 5e-4, -5e-4, 0.0005001, 0.0004999]) {
       for (const iv of [pushOf('robot/torso_link', [1, e], 0.3), placeOf('banana', e, -e, e), vacuumOf(e, -e, [e, 1]), windOf([e, -1])]) {
-        const c: Challenge = { v: config.version, seed: 1, inputs: [{ ...iv, tick: 7 } as Intervention] };
+        const c: Challenge = { v: config.version, level: 0, seed: 1, inputs: [{ ...iv, tick: 7 } as Intervention] };
         // -0 and +0 are the same number for the sim's arithmetic; compare with Object.is-insensitive equality
         expect(JSON.stringify(quantizeChallenge(c))).toEqual(JSON.stringify(c));
       }
@@ -74,7 +76,7 @@ describe('challenge encoding', () => {
 
   it('a challenge with no inputs works; seed range edges', () => {
     for (const seed of [0, 1, 4294967295]) {
-      const c: Challenge = { v: config.version, seed, inputs: [] };
+      const c: Challenge = { v: config.version, level: 0, seed, inputs: [] };
       expect(decodeChallenge(encodeChallenge(c))).toEqual({ ok: true, value: c });
     }
   });
@@ -83,7 +85,7 @@ describe('challenge encoding', () => {
     const t = (item: 'ball' | 'pan', tick: number) => ({
       kind: 'throw', item, pos: [-9.999, -19.999, 4.999], vel: [-config.items[item].speed * 0.7, config.items[item].speed * 0.7, -19.999], spin: [-49.999, -49.999, -49.999], tick,
     }) as Intervention;
-    const c: Challenge = { v: config.version, seed: 4294967295, inputs: [t('ball', 997), t('pan', 998), t('ball', 999)] };
+    const c: Challenge = { v: config.version, level: 0, seed: 4294967295, inputs: [t('ball', 997), t('pan', 998), t('ball', 999)] };
     const s = encodeChallenge(c);
     console.log(`longest legal challenge: ${s.length} chars (cap ${MAX_ENCODED_CHARS})`);
     expect(s.length).toBeLessThan(MAX_ENCODED_CHARS / 2);
@@ -147,12 +149,13 @@ describe('decoder as a trust boundary: hostile input is rejected without throwin
   });
 
   it('wrong format and unknown version give clear errors', () => {
-    fail(raw(Uint8Array.from([2, ...ascii(config.version), 5, 0])), /format/);
+    fail(raw(Uint8Array.from([1, ...ascii(config.version), 5, 0])), /format/);
+    fail(raw(Uint8Array.from([3, ...ascii(config.version), 0, 5, 0])), /format/);
     fail(raw(body(head({ version: '9.9.9', count: 0 }))), /version 9\.9\.9/);
     fail(raw(body(head({ version: '0.0.1', count: 0 }))), /version/);
-    fail(raw(body([1, 0, 5, 0])), /version/);
-    fail(raw(body([1, 40, ...new Array(40).fill(65), 5, 0])), /version/);
-    fail(raw(body([1, ...ascii('<b>'), 5, 0])), /version/);
+    fail(raw(body([2, 0, 0, 5, 0])), /version/);
+    fail(raw(body([2, 40, ...new Array(40).fill(65), 0, 5, 0])), /version/);
+    fail(raw(body([2, ...ascii('<b>'), 0, 5, 0])), /version/);
   });
 
   it('seed out of range and too many inputs', () => {
@@ -230,9 +233,9 @@ describe('decoder as a trust boundary: hostile input is rejected without throwin
 
   it('malformed numbers: overlong, overflowing and unterminated varints', () => {
     fail(raw(body(head({ count: 0 }), [0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01])), /./); // trailing garbage
-    fail(raw(Uint8Array.from([1, ...ascii(config.version), ...new Array(12).fill(0xff)])), /number|large|long/);
-    fail(raw(Uint8Array.from([1, ...ascii(config.version), 0x80])), /truncated/);
-    fail(raw(Uint8Array.from([1, ...ascii(config.version), 0x80, 0x00, 0])), /canonical/); // non-minimal varint
+    fail(raw(Uint8Array.from([2, ...ascii(config.version), 0, ...new Array(12).fill(0xff)])), /number|large|long/);
+    fail(raw(Uint8Array.from([2, ...ascii(config.version), 0, 0x80])), /truncated/);
+    fail(raw(Uint8Array.from([2, ...ascii(config.version), 0, 0x80, 0x00, 0])), /canonical/); // non-minimal varint
     fail(raw(body(head(), [KIND.push!, ...new Array(9).fill(0x80), 0x7f])), /number/);
     // 2^53 and beyond (what NaN or Infinity would turn into on any sane wire)
     fail(raw(body(head(), [KIND.push!, 0, 0, ...uv(2 ** 53 - 1)])), /./);
@@ -284,11 +287,13 @@ describe('decoder as a trust boundary: hostile input is rejected without throwin
       // anything accepted must be canonical, in range and re-encodable
       const s = encodeChallenge(r.value);
       expect(decodeChallenge(s)).toEqual(r);
-      expect(r.value.inputs.length).toBeLessThanOrEqual(config.round.interventions);
+      const lv = levelById(r.value.level)!;
+      expect(lv).not.toBeNull();
+      expect(r.value.inputs.length).toBeLessThanOrEqual(lv.id === 0 ? config.round.interventions : lv.maxActions);
       let prev = 0;
       for (const i of r.value.inputs) {
         expect(i.tick).toBeGreaterThanOrEqual(prev);
-        expect(i.tick).toBeLessThan(config.round.seconds * config.sim.policyHz);
+        expect(i.tick).toBeLessThan(lv.seconds * config.sim.policyHz);
         prev = i.tick;
         if (i.kind === 'push') {
           expect(PUSH_BODIES).toContain(i.body);
@@ -310,5 +315,83 @@ describe('decoder as a trust boundary: hostile input is rejected without throwin
       const r = decodeChallenge(a.join(''));
       if (r.ok) expect(encodeChallenge(r.value)).toBe(a.join('')); // accepted strings are canonical
     }
+  });
+});
+
+describe('levels in challenge links', () => {
+  const fail = (r: ReturnType<typeof decodeChallenge>, re?: RegExp) => {
+    expect(r.ok).toBe(false);
+    if (!r.ok && re) expect(r.reason).toMatch(re);
+  };
+  const raw = (b: Uint8Array) => parseChallengeBytes(b);
+  const level = (id: number) => levelById(id)!;
+  const wind = { kind: 'wind', dir: [1, 0], peak: config.items.wind.peakForce, ticks: config.items.wind.ticks } as const;
+
+  it('every level round-trips with its fixed seed, and the link carries the level', () => {
+    for (const l of LEVELS) {
+      const item = l.items[0]!;
+      const iv = item === 'push' ? pushOf('robot/pelvis', [1, 0], 0.5) : item === 'wind' ? windOf([1, 0]) : item === 'banana' || item === 'ice' ? placeOf(item, 2, 0, 0.3)
+        : item === 'vacuum' ? vacuumOf(2, 1, [0, -1]) : throwOf(item, [2, 0, 0.7], [1, 0]);
+      const c: Challenge = { v: config.version, level: l.id, seed: l.seed, inputs: [{ ...iv, tick: 100 } as Intervention] };
+      const s = encodeChallenge(c);
+      expect(decodeChallenge(s)).toEqual({ ok: true, value: c });
+      expect(challengeFromHash(challengeToHash(c))).toEqual({ ok: true, value: c });
+    }
+  });
+
+  it('the level is part of the link: the same inputs under another level are another link', () => {
+    const c: Challenge = { v: config.version, level: 0, seed: level(3).seed, inputs: [{ ...windOf([1, 0]), tick: 50 } as Intervention] };
+    expect(encodeChallenge(c)).not.toBe(encodeChallenge({ ...c, level: 3 }));
+  });
+
+  it('unknown levels, a seed that is not the level seed, too many actions, a forbidden item and a late tick are refused', () => {
+    fail(raw(body(head({ level: 13, count: 0 }))), /level/);
+    fail(raw(body(head({ level: 255, count: 0 }))), /level/);
+    fail(raw(body(head({ level: 3, seed: level(3).seed + 1, count: 0 }))), /seed/);
+    fail(raw(body(head({ level: 3, seed: 5, count: 0 }))), /seed/);
+    const w = (d: number) => [KIND.wind!, ...uv(d), ...mm(1), ...mm(0), ...mm(config.items.wind.peakForce), ...uv(config.items.wind.ticks)];
+    // level 3: wind only, 3 actions, 20 s
+    expect(raw(body(head({ level: 3, seed: level(3).seed, count: 3 }), w(10), w(10), w(10))).ok).toBe(true);
+    // level 7: two actions
+    fail(raw(body(head({ level: 7, seed: level(7).seed, count: 3 }), w(10), w(10), w(10))), /too many/);
+    // level 10: one action
+    fail(raw(body(head({ level: 10, seed: level(10).seed, count: 2 }), w(10), w(10))), /too many/);
+    // level 2: pushes only
+    fail(raw(body(head({ level: 2, seed: level(2).seed, count: 1 }), w(10))), /not allowed/);
+    // level 6: no push
+    fail(raw(body(head({ level: 6, seed: level(6).seed, count: 1 }), okPush(10))), /not allowed/);
+    // level 12: 10 s
+    expect(raw(body(head({ level: 12, seed: level(12).seed, count: 1 }), w(499))).ok).toBe(true);
+    fail(raw(body(head({ level: 12, seed: level(12).seed, count: 1 }), w(500))), /tick/);
+    // the same late tick is fine in a 20 s level
+    expect(raw(body(head({ level: 6, seed: level(6).seed, count: 1 }), w(500))).ok).toBe(true);
+  });
+
+  it('encode refuses an unknown level (a bug, not user input); a missing level is free play', () => {
+    const c: Challenge = { v: config.version, level: 0, seed: 5, inputs: [{ ...wind, tick: 3 } as Intervention] };
+    expect(() => encodeChallenge({ ...c, level: 99 })).toThrow();
+    expect(() => encodeChallenge({ ...c, level: -1 })).toThrow();
+    expect(() => encodeChallenge({ ...c, level: 1.5 })).toThrow();
+    expect(() => encodeChallenge({ ...c, level: 7 })).toThrow(); // wrong seed for level 7
+    const noLevel = { v: c.v, seed: c.seed, inputs: c.inputs } as unknown as Challenge;
+    expect(decodeChallenge(encodeChallenge(noLevel))).toEqual({ ok: true, value: c });
+  });
+
+  it('fuzz: random byte strings under every level header never throw and never validate', () => {
+    const rng = new Rng(2025);
+    let n = 0;
+    for (let k = 0; k < 2000; k++) {
+      const l = LEVELS[k % LEVELS.length]!;
+      const tail = Array.from({ length: Math.floor(rng.range(0, 80)) }, () => Math.floor(rng.next() * 256));
+      const r = parseChallengeBytes(Uint8Array.from([...head({ level: l.id, seed: l.seed, count: Math.floor(rng.range(0, 4)) }), ...tail]));
+      n++;
+      if (r.ok) {
+        // whatever slipped through must obey the level
+        expect(r.value.level).toBe(l.id);
+        expect(r.value.inputs.length).toBeLessThanOrEqual(l.maxActions);
+        for (const i of r.value.inputs) expect(l.items).toContain(i.kind === 'place' || i.kind === 'throw' ? i.item : i.kind);
+      }
+    }
+    expect(n).toBe(2000);
   });
 });

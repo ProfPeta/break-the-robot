@@ -836,6 +836,7 @@ export function createItemModel(kind: ItemKind): THREE.Group {
   for (const m of c.meshes) {
     const mesh = new THREE.Mesh(m.geometry, m.material);
     mesh.castShadow = true;
+    mesh.receiveShadow = true;
     group.add(mesh);
   }
   const hull = new THREE.Mesh(c.hull, outlineMat);

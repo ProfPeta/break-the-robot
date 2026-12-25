@@ -30,6 +30,8 @@ export interface RoundSummary {
   fellTo?: Side;
   lastItem?: ItemKind;
   interventionsUsed: number;
+  /** Interventions the round allowed (a level may allow 1 or 2). Defaults to the free-play three. */
+  maxActions?: number;
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -305,7 +307,7 @@ function context(s: RoundSummary): Ctx {
     rec,
     frac,
     used,
-    unused: Math.max(0, config.round.interventions - used),
+    unused: Math.max(0, (s.maxActions ?? config.round.interventions) - used),
     allSame: items.length > 0 && items.every((i) => i.kind === items[0]?.kind),
   };
 }

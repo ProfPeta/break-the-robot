@@ -50,6 +50,29 @@ const WIND_BODIES: readonly (readonly [string, number])[] = [
   ['robot/right_knee_link', 0.05],
 ];
 
+/**
+ * A scenario: the knobs a level turns before the round starts. Applied by `reset(seed, { scenario })`, so a reset
+ * always puts everything back (a reset without a scenario means the default one, i.e. free play).
+ * It is part of the state: `snapshot()`/`restore()` carry it and `hash()` covers it.
+ */
+export interface Scenario {
+  /** Walking command given to the policy: forward m/s, sideways m/s, turning rad/s. */
+  command: readonly [number, number, number];
+  /**
+   * Multiplier on the sliding friction between the feet and the floor (1 = the model's 0.6). The feet's contact
+   * parameters win over the floor's (higher geom priority), so they are what is scaled; the floor is scaled too.
+   */
+  friction: number;
+}
+
+export const DEFAULT_SCENARIO: Scenario = { command: config.sim.command, friction: 1 };
+
+/** Ranges the policy was trained on (command) and the model stays sane in (friction); the level validator uses them. */
+export const SCENARIO_LIMITS = {
+  command: { vx: [-0.5, 1.0], vy: [-0.5, 0.5], wz: [-1.0, 1.0] },
+  friction: [0.1, 3],
+} as const;
+
 export interface SimAssets {
   mujoco: MainModule;
   ort: typeof Ort;
@@ -104,6 +127,7 @@ export interface SimSnapshot {
   pushes: ActivePush[];
   winds: ActiveWind[];
   vacuums: ActiveVacuum[];
+  scenario: Scenario;
 }
 
 export class Sim {
@@ -132,6 +156,9 @@ export class Sim {
   private readonly free = new Map<FreeItem, Slot[]>();
   private readonly mocapSlots = new Map<PlacedItem, number[]>();
   private nextSlot: Record<string, number> = {};
+  private scenario: Scenario = DEFAULT_SCENARIO;
+  /** Floor and foot geoms whose sliding friction the scenario scales, with the model's own value. */
+  private readonly frictionGeoms: { geom: number; base: number }[] = [];
   private readonly windBodies: { body: number; share: number }[];
 
   private constructor(a: SimAssets, session: Ort.InferenceSession) {
@@ -167,6 +194,12 @@ export class Sim {
     for (const kind of PLACED_ITEMS) {
       this.mocapSlots.set(kind, Array.from({ length: SLOTS }, (_, k) => m.body_mocapid[m.body(`item_${kind}_${k}`).id]!));
     }
+    const floorGeoms = ['terrain'];
+    for (const side of ['left', 'right']) for (let k = 1; k <= 7; k++) floorGeoms.push(`robot/${side}_foot${k}_collision`);
+    for (const name of floorGeoms) {
+      const geom = m.geom(name).id;
+      this.frictionGeoms.push({ geom, base: m.geom_friction[3 * geom]! });
+    }
     this.windBodies = WIND_BODIES.map(([n, share]) => ({ body: m.body(n).id, share }));
   }
 
@@ -182,10 +215,25 @@ export class Sim {
     return this.tickCount;
   }
 
-  /** Back to the standing keyframe, with seeded noise on the initial joint angles. Every item is parked again. */
-  reset(seed: number, opts: { jointNoise?: number } = {}): void {
+  /** The scenario of the current round. */
+  get currentScenario(): Scenario {
+    return this.scenario;
+  }
+
+  private setScenario(s: Scenario): void {
+    this.scenario = { command: [s.command[0], s.command[1], s.command[2]], friction: s.friction };
+    for (const g of this.frictionGeoms) this.model.geom_friction[3 * g.geom] = g.base * s.friction;
+  }
+
+  /**
+   * Back to the standing keyframe, with seeded noise on the initial joint angles. Every item is parked again.
+   * The scenario (walking command, floor friction) is applied here and lasts until the next reset; without one the
+   * default scenario is used.
+   */
+  reset(seed: number, opts: { jointNoise?: number; scenario?: Scenario } = {}): void {
     const { mj, model, data } = this;
     this.seedValue = seed >>> 0;
+    this.setScenario(opts.scenario ?? DEFAULT_SCENARIO);
     this.setLimp(false);
     mj.mj_resetDataKeyframe(model, data, 0);
     const rng = new Rng(this.seedValue);
@@ -280,7 +328,7 @@ export class Sim {
     obs[o++] = -xmat[r + 6]!;
     obs[o++] = -xmat[r + 7]!;
     obs[o++] = -xmat[r + 8]!;
-    const cmd = config.sim.command;
+    const cmd = this.scenario.command;
     for (let i = 0; i < 3; i++) obs[o++] = cmd[i]!;
     const standing = Math.sqrt(cmd[0] * cmd[0] + cmd[1] * cmd[1] + cmd[2] * cmd[2]) < 0.1;
     const ph = PHASE_TABLE[this.tickCount % STEPS_PER_PERIOD]!;
@@ -409,6 +457,7 @@ export class Sim {
       pushes: this.pushes.map((p) => ({ ...p })),
       winds: this.winds.map((w) => ({ ...w })),
       vacuums: this.vacuums.map((v) => ({ ...v })),
+      scenario: { command: [...this.scenario.command], friction: this.scenario.friction },
     };
   }
 
@@ -428,11 +477,12 @@ export class Sim {
     this.pushes = s.pushes.map((p) => ({ ...p }));
     this.winds = s.winds.map((w) => ({ ...w }));
     this.vacuums = s.vacuums.map((v) => ({ ...v }));
+    this.setScenario(s.scenario);
     this.tickCount = s.tick;
     this.mj.mj_forward(model, data);
   }
 
-  /** FNV-1a over the exact bits of qpos, qvel and the previous action, plus the tick. */
+  /** FNV-1a over the exact bits of qpos, qvel, the previous action and the scenario, plus the tick. */
   hash(): string {
     let h = 0x811c9dc5;
     const feed = (bytes: Uint8Array) => {
@@ -445,6 +495,7 @@ export class Sim {
     f64(this.data.qpos);
     f64(this.data.qvel);
     f64(this.data.mocap_pos);
+    f64([...this.scenario.command, this.scenario.friction]);
     feed(new Uint8Array(this.lastAction.slice().buffer));
     feed(new Uint8Array(new Uint32Array([this.tickCount]).buffer));
     return h.toString(16).padStart(8, '0');
