@@ -2,7 +2,7 @@
 
 **NOTHING HAS BEEN POSTED, PUBLISHED, PUSHED OR UPLOADED.** This file only holds texts and a checklist that are ready for the
 owner to use. Posting on X and on Hacker News is always done by the owner, by hand. The repository, the live game and its URL
-do not exist yet (`publicUrl` in `src/config.ts` is empty). Every `<URL>` below is a placeholder for the live game link
+do not exist yet (`publicUrl` in `src/config.ts` is empty). Every `https://profpeta.github.io/break-the-robot/` below is a placeholder for the live game link
 and is filled in only after the owner has said yes to publishing (Phase 9 in `PROMPT.md`).
 
 Facts used here, checked in the repository on the day this was written:
@@ -29,25 +29,25 @@ only company named is Unitree, in the required disclaimer and the attribution.
 
 ## 1. Launch post for X (three alternatives)
 
-Attach `trailer/out/trailer-16x9.mp4` (or the 9:16 file) to the post. Put `<URL>` last. X counts any link as 23 characters;
+Attach `trailer/out/trailer-16x9.mp4` (or the 9:16 file) to the post. Put `https://profpeta.github.io/break-the-robot/` last. X counts any link as 23 characters;
 the character counts below already use that.
 
 ### Alternative A: the game, plainly
 
 ```
-Break the Robot: a humanoid walks on a trained neural network, in real physics, in your browser. You get 3 interventions and 20 seconds to knock it over with as little force as you can. <URL>
+Break the Robot: a humanoid walks on a trained neural network, in real physics, in your browser. You get 3 interventions and 20 seconds to knock it over with as little force as you can. https://profpeta.github.io/break-the-robot/
 ```
 
 ### Alternative B: with the second sentence about what is coming
 
 ```
-Break the Robot is a free browser game about knocking over a walking robot. A small taste. Something much bigger is coming. 12 levels, 9 ways to ruin its day: <URL>
+Break the Robot is a free browser game about knocking over a walking robot. A small taste. Something much bigger is coming. 12 levels, 9 ways to ruin its day: https://profpeta.github.io/break-the-robot/
 ```
 
 ### Alternative C: how it works
 
 ```
-The robot walks on a neural network that runs in your browser tab, on real MuJoCo physics. Push it, blow wind at it, drop a banana peel, throw a fish. Lowest impulse wins. Challenge links carry only a seed and your inputs. <URL>
+The robot walks on a neural network that runs in your browser tab, on real MuJoCo physics. Push it, blow wind at it, drop a banana peel, throw a fish. Lowest impulse wins. Challenge links carry only a seed and your inputs. https://profpeta.github.io/break-the-robot/
 ```
 
 (Counts are checked in section 6.)
@@ -60,7 +60,7 @@ Post the launch post first, attach the video, then reply to yourself with these.
 1. `Under the hood: real MuJoCo, compiled to WebAssembly, runs the physics in your tab. Nothing is simulated on a server, because there is no server.`
 2. `The walking is a trained policy (98 inputs, 29 outputs, 50 Hz) running with ONNX Runtime Web. The robot is modelled on the Unitree G1. Unofficial project, not affiliated with or endorsed by Unitree.`
 3. `Replays are deterministic: the same seed and the same inputs give the same final state. 50 recorded rounds replay identically in Chromium, Firefox and WebKit. So a challenge link only needs the seed and your inputs.`
-4. `12 levels in 4 chapters: a polished floor, a brisk walk, a robot that stands still, one single attempt. Stars come from par scores. No accounts, no analytics. <URL>`
+4. `12 levels in 4 chapters: a polished floor, a brisk walk, a robot that stands still, one single attempt. Stars come from par scores. No accounts, no analytics. https://profpeta.github.io/break-the-robot/`
 
 ## 3. Show HN
 
@@ -73,7 +73,7 @@ for questions afterwards.
 Show HN: Break the Robot, a browser game on real physics and a walking policy
 ```
 
-**URL field:** `<URL>` (the game; put the repository link in the first comment).
+**URL field:** `https://profpeta.github.io/break-the-robot/` (the game; put the repository link in the first comment).
 
 **First comment** (paste it as the first comment right after submitting):
 
@@ -91,10 +91,10 @@ Attribution and status: this is an unofficial project, not affiliated with or en
 
 Limitations: it is one robot with one policy, and the thrown items are much heavier than real ones on purpose, otherwise they could not move it. Level pars were tuned with bots, not with many human players. Video export is only verified in Chromium-based browsers. The music notes were entered by hand from public-domain scores and have not been proof-read against a printed edition, so there may be wrong notes. I have not yet tried it on a real phone.
 
-Source: <REPO URL>. Feedback on the controls and the level difficulty is welcome.
+Source: https://github.com/ProfPeta/break-the-robot. Feedback on the controls and the level difficulty is welcome.
 ```
 
-(`<REPO URL>` is the repository link; fill it in at publishing time together with `<URL>`.)
+(`https://github.com/ProfPeta/break-the-robot` is the repository link; fill it in at publishing time together with `https://profpeta.github.io/break-the-robot/`.)
 
 ## 4. Posting checklist for the owner
 
@@ -138,15 +138,11 @@ Pin the reply that holds the game link (if the launch post carries the link in i
 - If someone reports a problem, check it in a fresh private window first.
 - Nothing needs to be changed in the repository for a post. A new link only needs `publicUrl` in `src/config.ts`.
 
-## 5. For Phase 9 (after the owner's explicit yes)
+## 5. Publishing state
 
-Lines that must be filled in with the live game URL and the repository URL:
-
-- `README.md`: the line `**Play:** link follows once the game is published.` directly below the `<!-- LIVE URL -->` marker. Replace it with the link and keep or remove the marker.
-- `LAUNCH.md`: every `<URL>` (section 1, thread post 4, section 3 URL field and the end of the first comment) and `<REPO URL>` in the first comment.
-- `src/config.ts`: `publicUrl` (the build then adds `og:image`, `og:url` and `twitter:image`, and copies the social preview).
-- The trailer's last card shows the URL when `publicUrl` is set, so rebuild it afterwards (`npm run trailer`), then re-cut `docs/media/demo.gif` if the clip changes (`scripts/make-demo-gif.sh`).
-- Repository settings: upload the social preview image by hand (see checklist 5).
+Done: the repository and the live game exist, `publicUrl` in `src/config.ts` is set (the build adds `og:image`, `og:url` and
+`twitter:image` and copies the social preview), and README and this file carry the real links. Still manual for the owner:
+upload `docs/media/social-preview.png` in the repository settings under Social preview (see checklist 5), and post.
 
 ## 6. Character check
 
@@ -158,9 +154,9 @@ const fs = require("fs");
 const t = fs.readFileSync("LAUNCH.md", "utf8");
 const sec = t.split("## 1. Launch post for X")[1].split("## 2.")[0];
 const blocks = [...sec.matchAll(/```\n([\s\S]*?)\n```/g)].map((m) => m[1]);
-blocks.forEach((b, i) => console.log("post", i + 1, b.replaceAll("<URL>", "x".repeat(23)).length));
+blocks.forEach((b, i) => console.log("post", i + 1, b.replaceAll("https://profpeta.github.io/break-the-robot/", "x".repeat(23)).length));
 const thread = t.split("## 2.")[1].split("## 3.")[0];
-[...thread.matchAll(/^\d\. `(.*)`$/gm)].forEach((m, i) => console.log("thread", i + 1, m[1].replaceAll("<URL>", "x".repeat(23)).length));
+[...thread.matchAll(/^\d\. `(.*)`$/gm)].forEach((m, i) => console.log("thread", i + 1, m[1].replaceAll("https://profpeta.github.io/break-the-robot/", "x".repeat(23)).length));
 const title = t.match(/```\n(Show HN: .*)\n```/)[1];
 console.log("title", title.length);
 '

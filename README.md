@@ -4,8 +4,9 @@ Knock a walking humanoid robot over with as little force as you can. Real physic
 
 ![A humanoid robot walks, survives a push, then falls to a banana peel and an ice patch](docs/media/demo.gif)
 
-<!-- LIVE URL -->
-**Play:** link follows once the game is published.
+**Play:** https://profpeta.github.io/break-the-robot/
+
+**Source:** https://github.com/ProfPeta/break-the-robot
 
 A simulated humanoid robot walks forward on a trained neural network. You get a few interventions (a push, a gust of wind,
 a banana peel, a thrown fish) and a time limit. If its pelvis tilts more than 70 degrees from upright, you win. The score is

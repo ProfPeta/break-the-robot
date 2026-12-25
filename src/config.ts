@@ -2,8 +2,8 @@
 export const config = {
   title: 'Break the Robot',
   tagline: 'Knock it over with as little force as you can.',
-  /** Set after publishing (Phase 9). While empty, no URL is shown anywhere. */
-  publicUrl: '',
+  /** The public game URL (GitHub Pages). While empty, no URL is shown anywhere. */
+  publicUrl: 'https://profpeta.github.io/break-the-robot/',
   author: 'Petr Mrázek',
   /** Author's public profiles, shown in the About panel. An empty url is not shown. */
   links: [
