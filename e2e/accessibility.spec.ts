@@ -7,6 +7,9 @@ async function open(page: Page, query = 'seed=3&speed=0.2') {
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
   await page.waitForTimeout(400);
 }
+/** Tab key chord. WebKit on macOS (like Safari) skips buttons with plain Tab; Option+Tab walks every control. */
+const TAB = (browserName: string) => (browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Tab' : 'Tab');
+const SHIFT_TAB = (browserName: string) => (browserName === 'webkit' && process.platform === 'darwin' ? 'Alt+Shift+Tab' : 'Shift+Tab');
 const inputs = (page: Page) => page.evaluate(() => (window as any).btr.round.inputs as { kind: string }[]);
 const active = (page: Page) => page.evaluate(() => document.activeElement?.id || (document.activeElement as HTMLElement)?.dataset.item || document.activeElement?.tagName);
 /** The focused element draws a visible ring (a real outline of at least 2 px, not removed). */
@@ -45,11 +48,11 @@ test('colour scheme: a dark-mode system still gets the white laboratory', async 
   await ctx.close();
 });
 
-test('tab order: sound buttons, then the nine items; every stop shows a focus ring; nothing traps focus', async ({ page }) => {
+test('tab order: sound buttons, then the nine items; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
   await open(page);
   const order: string[] = [];
   for (let i = 0; i < 11; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(TAB(browserName));
     order.push(String(await active(page)));
     const r = await ring(page);
     expect(r.style, `ring on ${order.at(-1)}`).not.toBe('none');
@@ -57,10 +60,10 @@ test('tab order: sound buttons, then the nine items; every stop shows a focus ri
   }
   expect(order).toEqual(['music-mode', 'mute', 'push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']);
   // one more Tab leaves the page (browser UI) or wraps; the focus is not stuck on the last button
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB(browserName));
   expect(await active(page)).not.toBe('pan');
-  await page.keyboard.press('Shift+Tab');
-  await page.keyboard.press('Shift+Tab');
+  await page.keyboard.press(SHIFT_TAB(browserName));
+  await page.keyboard.press(SHIFT_TAB(browserName));
   expect(['pan', 'fish']).toContain(await active(page));
 });
 
@@ -86,9 +89,9 @@ test('toggles carry their state: aria-pressed on mute and on the selected item',
   await expect(page.locator('#items button[aria-pressed="true"]')).toHaveCount(1);
 });
 
-test('keyboard only: Tab to an item, Enter selects, arrows aim, Enter applies; Escape and R work', async ({ page }) => {
+test('keyboard only: Tab to an item, Enter selects, arrows aim, Enter applies; Escape and R work', async ({ page, browserName }) => {
   await open(page);
-  for (let i = 0; i < 4; i++) await page.keyboard.press('Tab'); // music, mute, push, wind
+  for (let i = 0; i < 4; i++) await page.keyboard.press(TAB(browserName)); // music, mute, push, wind
   expect(await active(page)).toBe('wind');
   await page.keyboard.press('Enter');
   await expect(page.locator('#items button[data-item="wind"]')).toHaveAttribute('aria-pressed', 'true');
@@ -125,7 +128,7 @@ test('Escape cancels a drag in progress', async ({ page }) => {
   expect((await inputs(page)).length).toBe(0);
 });
 
-test('result: announced once, focus on Again, share link field has a ring, Tab does not trap', async ({ page }) => {
+test('result: announced once, focus on Again, share link field has a ring, Tab does not trap', async ({ page, browserName }) => {
   await open(page, 'seed=3');
   const t = await page.evaluate(() => (window as any).btr.bodyScreen('robot/torso_link') as { x: number; y: number });
   await page.mouse.move(t.x, t.y);
@@ -151,7 +154,7 @@ test('result: announced once, focus on Again, share link field has a ring, Tab d
   });
   const seen: string[] = [];
   for (let i = 0; i < 4; i++) {
-    await page.keyboard.press('Tab');
+    await page.keyboard.press(TAB(browserName));
     seen.push(String(await active(page)));
     if (seen.at(-1) === 'share-link') expect((await ring(page)).width).toBeGreaterThanOrEqual(2);
   }
