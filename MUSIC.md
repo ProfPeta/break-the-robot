@@ -1,6 +1,6 @@
 # Music: licence trail
 
-The game has two music modes: classical (default) and quiet laboratory ambience. Nothing is downloaded and
+The game has two music modes: a quiet room (default) and classical. Nothing is downloaded and
 no recording, MIDI file, sample or audio file of any kind is used. Every sound is generated at run time (or
 offline for the trailer) by our own synthesizer code in `src/audio/music-synth.ts`.
 
@@ -52,19 +52,17 @@ In classical mode the pieces follow one another, each looping twice, starting at
   (about 2.2 s tail), mixed about one third wet.
 - **Band limit and limiter:** high-pass at 45 Hz and low-pass at 4.6 kHz so the music never competes with the
   sound effects; a tanh soft limiter so the output can never clip.
-- **Laboratory ambience:** looped band-limited noise for the room tone (below about 150 Hz), HVAC (around
-  380 Hz, level breathing slowly) and a faint grille hiss (around 1.5 kHz), a very quiet 100/150 Hz mains hum,
-  and every 6 to 15 seconds one soft distant electronic sound (two beeps, a three-note chirp or a relay tick)
-  through the reverb. The timeline is seeded and repeats every 96 s.
+- **Quiet room:** looped band-limited noise for the room tone (below about 150 Hz), a little air (around 380 Hz, its level moving
+  slowly) and a trace of hiss (around 1.5 kHz). Nothing happens in it.
 
 ## Levels (measured, see `e2e/music.spec.ts`)
 
-Classical pieces render at about -28 dBFS RMS with peaks about -13 dBFS; the lab ambience at about -43 dBFS RMS
+Classical pieces render at about -28 dBFS RMS with peaks about -13 dBFS; the quiet room at about -43 dBFS RMS
 (peak 0.04). The `music` bus in `context.ts` is left at gain 1.
 
 ## Where the code is
 
 - `src/audio/music-scores.ts`: the note data and the notation parser.
-- `src/audio/music-synth.ts`: instruments, effects chain, lab ambience.
+- `src/audio/music-synth.ts`: instruments, effects chain, quiet room.
 - `src/audio/music.ts`: look-ahead scheduler, live player, `renderOffline`, `createMusic`.
 - `src/audio/prefs.ts`: persistent music mode and mute.

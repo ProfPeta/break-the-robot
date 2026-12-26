@@ -1,10 +1,12 @@
 /** Keyboard-only play, focus, ARIA state and page metadata. (The axe scan is in a11y.spec.ts.) */
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
+import { config } from '../src/config';
 
 async function open(page: Page, query = 'seed=3&speed=0.2') {
   await page.goto(`/?hook=1&${query}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
   await page.waitForTimeout(400);
 }
 /** Tab key chord. WebKit on macOS (like Safari) skips buttons with plain Tab; Option+Tab walks every control. */
@@ -27,8 +29,8 @@ test('page metadata: language, title, description, theme colour, favicon, no fai
   expect(await page.evaluate(() => document.documentElement.lang)).toBe('en');
   expect(await page.title()).toBe('Break the Robot');
   expect(await page.locator('meta[name=description]').getAttribute('content')).toMatch(/robot/i);
-  expect(await page.locator('meta[name=theme-color]').getAttribute('content')).toBe('#FFFFFF');
-  expect(await page.locator('meta[name=color-scheme]').getAttribute('content')).toBe('light');
+  expect(await page.locator('meta[name=theme-color]').getAttribute('content')).toBe(config.colors.room);
+  expect(await page.locator('meta[name=color-scheme]').getAttribute('content')).toBe('dark');
   expect(await page.locator('h1').count()).toBe(1);
   const icon = page.locator('link[rel=icon]');
   // the source says ./favicon.svg (relative, so it works under a subpath); Vite rewrites it for the configured base
@@ -39,26 +41,26 @@ test('page metadata: language, title, description, theme colour, favicon, no fai
   expect(failed).toEqual([]);
 });
 
-test('colour scheme: a dark-mode system still gets the white laboratory', async ({ browser }) => {
-  const ctx = await browser.newContext({ colorScheme: 'dark' });
+test('colour scheme: the hall looks the same on a system set to light', async ({ browser }) => {
+  const ctx = await browser.newContext({ colorScheme: 'light' });
   const page = await ctx.newPage();
   await open(page);
   const c = await page.evaluate(() => ({ body: getComputedStyle(document.body).backgroundColor, scheme: getComputedStyle(document.documentElement).colorScheme }));
-  expect(c).toEqual({ body: 'rgb(255, 255, 255)', scheme: 'light' });
+  expect(c).toEqual({ body: `rgb(${[1, 3, 5].map((i) => parseInt(config.colors.room.slice(i, i + 2), 16)).join(', ')})`, scheme: 'dark' });
   await ctx.close();
 });
 
-test('tab order: sound buttons, then the nine items; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
+test('tab order: Levels, then the nine items; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
   await open(page);
   const order: string[] = [];
-  for (let i = 0; i < 11; i++) {
+  for (let i = 0; i < 10; i++) {
     await page.keyboard.press(TAB(browserName));
     order.push(String(await active(page)));
     const r = await ring(page);
     expect(r.style, `ring on ${order.at(-1)}`).not.toBe('none');
     expect(r.width).toBeGreaterThanOrEqual(2);
   }
-  expect(order).toEqual(['music-mode', 'mute', 'push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']);
+  expect(order).toEqual(['levels-open', 'push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']);
   // one more Tab leaves the page (browser UI) or wraps; the focus is not stuck on the last button
   await page.keyboard.press(TAB(browserName));
   expect(await active(page)).not.toBe('pan');
@@ -69,6 +71,7 @@ test('tab order: sound buttons, then the nine items; every stop shows a focus ri
 
 test('toggles carry their state: aria-pressed on mute and on the selected item', async ({ page }) => {
   await open(page);
+  await page.locator('#levels-open').click(); // the sound switches live in this dialog
   const mute = page.locator('#mute');
   await expect(mute).toHaveAttribute('aria-pressed', 'true'); // sound is on
   await expect(mute).toHaveAccessibleName('Sound: on');
@@ -76,10 +79,12 @@ test('toggles carry their state: aria-pressed on mute and on the selected item',
   await expect(mute).toHaveAttribute('aria-pressed', 'false');
   await expect(mute).toHaveAccessibleName('Sound: off');
   await mute.click();
-  await expect(page.locator('#music-mode')).toHaveAccessibleName(/^Music: classical/);
+  await expect(page.locator('#music-mode')).toHaveAccessibleName(/^Music: off/);
   await page.locator('#music-mode').click();
-  await expect(page.locator('#music-mode')).toHaveAccessibleName(/^Music: laboratory/);
+  await expect(page.locator('#music-mode')).toHaveAccessibleName(/^Music: on/);
   await page.locator('#music-mode').click();
+  await expect(page.locator('#music-mode')).toHaveAccessibleName(/^Music: off/);
+  await page.keyboard.press('Escape');
   const wind = page.locator('#items button[data-item="wind"]');
   await expect(wind).toHaveAttribute('aria-pressed', 'false');
   await expect(wind).toHaveAccessibleName('Wind 20 N·s');
@@ -91,7 +96,7 @@ test('toggles carry their state: aria-pressed on mute and on the selected item',
 
 test('keyboard only: Tab to an item, Enter selects, arrows aim, Enter applies; Escape and R work', async ({ page, browserName }) => {
   await open(page);
-  for (let i = 0; i < 4; i++) await page.keyboard.press(TAB(browserName)); // music, mute, push, wind
+  for (let i = 0; i < 3; i++) await page.keyboard.press(TAB(browserName)); // levels, push, wind
   expect(await active(page)).toBe('wind');
   await page.keyboard.press('Enter');
   await expect(page.locator('#items button[data-item="wind"]')).toHaveAttribute('aria-pressed', 'true');
@@ -107,10 +112,10 @@ test('keyboard only: Tab to an item, Enter selects, arrows aim, Enter applies; E
     return e.defaultPrevented;
   });
   expect(prevented).toBe(false);
-  expect(await page.locator('#trial').textContent()).toBe('1');
+  const before = await page.evaluate(() => (window as any).btr.round.tick as number);
   await page.keyboard.press('r');
-  await expect(page.locator('#trial')).toHaveText('2');
-  expect((await inputs(page)).length).toBe(0);
+  await expect.poll(async () => (await inputs(page)).length).toBe(0);
+  expect(await page.evaluate(() => (window as any).btr.round.tick as number)).toBeLessThan(before);
 });
 
 test('Escape cancels a drag in progress', async ({ page }) => {
@@ -140,7 +145,7 @@ test('result: announced once, focus on Again, share link field has a ring, Tab d
   expect(await page.locator('#result').getAttribute('role')).toBe('group');
   expect(await page.locator('#result').getAttribute('aria-live')).toBeNull();
   const spoken = await page.locator('#announce').textContent();
-  expect(spoken).toMatch(/^Trial 1\. .+ newton-seconds used\./);
+  expect(spoken).toMatch(/^Free play\. .+ newton-seconds used\./);
   expect(await page.locator('#announce').getAttribute('role')).toBe('status');
   // the HUD never speaks while the clock runs
   expect(await page.locator('#hud').getAttribute('aria-live')).toBe('off');

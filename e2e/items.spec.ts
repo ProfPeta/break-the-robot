@@ -8,6 +8,7 @@ const SLOW = 'speed=0.2'; // a slow clock keeps the world almost still between "
 async function open(page: Page, query: string) {
   await page.goto(`/?hook=1&${query}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
   await page.waitForTimeout(600);
 }
 const world = (page: Page, name: string) => page.evaluate((n) => (window as any).btr.bodyWorld(n) as [number, number, number], name);
@@ -65,10 +66,10 @@ test('item bar: nine real buttons, push selected, costs from the config, keys 1-
   }
   await expect(buttons.nth(0)).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#hint')).toHaveText('Drag from the robot to push it');
-  await select(page, 'banana', /Tap the floor ahead of the robot/);
-  await select(page, 'vacuum', /Press where it starts, drag where it drives/);
-  await select(page, 'wind', /Drag anywhere to blow the wind/);
-  await select(page, 'fish', /Press on the target, drag the way it should fly/);
+  await select(page, 'banana', /Tap the floor in front of it/);
+  await select(page, 'vacuum', /Drag along the floor/);
+  await select(page, 'wind', /Drag anywhere to blow/);
+  await select(page, 'fish', /Drag from the robot to throw it/);
   // a click works too, and the button can be reached with the keyboard and shows a focus ring
   await buttons.nth(4).click();
   await expect(buttons.nth(4)).toHaveAttribute('aria-pressed', 'true');
@@ -102,7 +103,7 @@ test('wind: drag anywhere gives a direction', async ({ page }) => {
 for (const id of ['banana', 'ice'] as const) {
   test(`${id}: tap the floor ahead of the robot`, async ({ page }) => {
     await open(page, `seed=3&${SLOW}`);
-    await select(page, id, /Tap the floor ahead of the robot/);
+    await select(page, id, /Tap the floor in front of it/);
     const [px] = await world(page, 'robot/pelvis');
     const p = await screenOf(page, px + 0.9, 0.05, 0);
     await page.mouse.move(p.x, p.y);

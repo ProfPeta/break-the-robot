@@ -13,7 +13,7 @@ function load(name: string, neutral: string): THREE.Texture {
   g.fillRect(0, 0, 1, 1);
   const t = new THREE.Texture<HTMLCanvasElement | HTMLImageElement>(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 8;
+  t.anisotropy = 4;
   t.colorSpace = THREE.NoColorSpace; // data: normals, tone, roughness
   t.needsUpdate = true;
   const done = new THREE.ImageLoader().loadAsync(`${import.meta.env.BASE_URL}textures/${name}`).then(

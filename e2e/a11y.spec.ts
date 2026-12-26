@@ -7,9 +7,10 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'axe runs in Chromium
 type Pt = { x: number; y: number };
 const TAGS = ['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'];
 
-async function open(page: Page, query = 'seed=3&speed=0.2', hash = '') {
+async function open(page: Page, query = 'seed=3&speed=0.2', hash = '', begin = true) {
   await page.goto(`/?hook=1&${query}${hash}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  if (begin) await page.locator('#begin').click(); // the start screen lies over the walking robot
   await page.waitForTimeout(500);
 }
 async function scan(page: Page, label: string) {
@@ -34,9 +35,13 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
   test.describe(name, () => {
     test.use({ viewport });
 
-    test('start', async ({ page }) => {
-      await open(page);
+    test('start, then play', async ({ page }) => {
+      await open(page, undefined, undefined, false);
+      await expect(page.locator('#begin')).toBeVisible();
       await scan(page, 'start');
+      await page.locator('#begin').click();
+      await expect(page.locator('#hud')).toBeVisible();
+      await scan(page, 'play');
     });
 
     test('aim in progress', async ({ page }) => {
@@ -71,10 +76,10 @@ for (const [name, viewport] of [['desktop', { width: 1440, height: 900 }], ['pho
       await scan(page, 'result');
     });
 
-    test('levels: HUD with the par meter, the select dialog, and the level result', async ({ page }) => {
+    test('levels: HUD with the goal, the select dialog, and the level result', async ({ page }) => {
       await page.addInitScript(() => localStorage.setItem('btr.progress', JSON.stringify({ v: 1, levels: { 1: { best: 15, stars: 3 }, 2: { best: 40, stars: 1 } } })));
       await open(page, 'speed=0.2'); // no seed: the campaign, resuming on level 3
-      await expect(page.locator('#par')).toBeVisible();
+      await expect(page.locator('#hud-goal')).toBeVisible();
       await scan(page, 'level start');
       await page.locator('#levels-open').click();
       await expect(page.locator('#levels-panel')).toBeVisible();

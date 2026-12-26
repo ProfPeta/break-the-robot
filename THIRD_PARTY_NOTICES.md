@@ -20,7 +20,8 @@ from. It is not part of this game's name, logo or branding.
 | Unitree G1 robot model (`g1_sim.xml`, `g1_visual.*`) | upstream commit `1425b15`; meshes identical to MuJoCo Menagerie `unitree_g1` | BSD-3-Clause (meshes, MuJoCo Menagerie); Apache-2.0 (mjlab model description) | HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics") | yes (`model/g1_sim.xml`, `model/g1_visual.json`, `model/g1_visual.bin`) |
 | Music scores and synthesizer | n/a | Our own code (Apache-2.0); compositions are public domain | Petr Mrázek (code); composers (works) | yes (as code, no audio file) |
 | Sound effects | n/a | Our own synthesizer code (Apache-2.0) | Petr Mrázek | yes (as code, no audio file) |
-| JetBrains Mono (Latin subset, regular and bold) | 5.3.1 (via `@fontsource/jetbrains-mono`) | SIL OFL 1.1 | The JetBrains Mono Project Authors | yes (`fonts/jetbrains-mono-latin-*.woff2`, `fonts/OFL.txt`) |
+| Hanken Grotesk (Latin subset, 400 and 500) | 5.3.1 (via `@fontsource/hanken-grotesk`) | SIL OFL 1.1 | The Hanken Grotesk Project Authors | yes (`fonts/hanken-grotesk-latin-*.woff2`, `fonts/OFL.txt`) |
+| Surface textures (concrete, metal) | n/a | Our own (Apache-2.0), made from noise by `tools/make_textures.py` | Petr Mrázek | yes (`textures/*.webp`) |
 | Build and test tools (Vite, TypeScript, Vitest, Playwright, ffmpeg-static, ...) | see `package.json` | various, mostly MIT | various | no (not part of the output) |
 
 Not shipped, and not used: the LAFAN1 dance clip and the dance scene (see "Explicit exclusions" below).
@@ -213,16 +214,14 @@ No recorded sample is used.
 
 ## Fonts
 
-**JetBrains Mono** (regular 400 and bold 700, Latin subset, WOFF2, 21 kB each) is shipped in `public/fonts/` and loaded from the same origin with
-`font-display: swap` (`index.html`). Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono).
-Licensed under the SIL Open Font License, Version 1.1. The files are the Latin subsets from the npm package `@fontsource/jetbrains-mono` 5.3.1
-(a development dependency, not part of the build output), unmodified. The licence text below was compared with `OFL.txt` in the official
-JetBrains Mono repository (identical apart from trailing whitespace; the font declares no Reserved Font Name) and is also kept next to the
-fonts as `public/fonts/OFL.txt`, so it is part of the published site. The system monospace stack is the fallback while the font loads.
-No font is requested from another site.
+**Hanken Grotesk** (400 and 500, Latin subset, WOFF2, 14 kB each) is shipped in `public/fonts/` and loaded from the same origin with
+`font-display: swap` (`index.html`). Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk).
+Licensed under the SIL Open Font License, Version 1.1. The files are the Latin subsets from the npm package
+`@fontsource/hanken-grotesk` (a development dependency, not part of the build output), unmodified. The licence text below is also
+kept next to the fonts as `public/fonts/OFL.txt`, so it is part of the published site. No font is requested from another site.
 
 ```
-Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+Copyright 2021 The Hanken Grotesk Project Authors (https://github.com/marcologous/hanken-grotesk)
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

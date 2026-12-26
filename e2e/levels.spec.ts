@@ -14,6 +14,7 @@ async function open(page: Page, query = '', hash = '', progress?: unknown) {
   }
   await page.goto(`/?hook=1${query ? '&' + query : ''}${hash}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
 }
 const torso = (page: Page) => page.evaluate(() => (window as any).btr.bodyScreen('robot/torso_link') as Pt);
 const levelNow = (page: Page) => page.evaluate(() => (window as any).btr.level() as number);
@@ -32,14 +33,13 @@ async function pushToFall(page: Page) {
 
 const DONE_1 = { v: 1, levels: { 1: { best: 15, stars: 3 } } };
 
-test('first visit lands on level 1: its name, brief, par meter and all nine items', async ({ page }) => {
+test('first visit lands on level 1: its brief, its goal and all nine items', async ({ page }) => {
   await open(page);
   expect(await levelNow(page)).toBe(1);
   await expect(page.locator('#hud-kind')).toHaveText('Level');
   await expect(page.locator('#trial')).toHaveText('1');
-  await expect(page.locator('#hud-name')).toHaveText('First contact');
   await expect(page.locator('#hud-text')).not.toBeEmpty();
-  await expect(page.locator('#par')).toBeVisible();
+  await expect(page.locator('#hud-goal')).toHaveText(/^Three stars: \d+ N·s$/);
   await expect(page.locator('#items button:not([disabled])')).toHaveCount(9);
   expect(await page.evaluate(() => (window as any).btr.round.maxActions)).toBe(3);
 });
@@ -49,11 +49,11 @@ test('completing level 1 gives a star and opens level 2 in the select', async ({
   await pushToFall(page);
   await expect(page.locator('#r-trial')).toHaveText('Level 1');
   await expect(page.locator('#r-stars .st.on').first()).toBeVisible({ timeout: 5000 });
-  await expect(page.locator('#r-unlock')).toContainText('Level 2 unlocked');
+  await expect(page.locator('#r-rule')).toContainText('Level 2 is open');
   await expect(page.locator('#next')).toBeVisible();
   expect(await page.evaluate(() => document.activeElement?.id)).toBe('next');
   // the select shows level 2 open and level 1 with its result
-  await page.locator('#levels-btn').click();
+  await page.locator('#levels-open').click();
   const t2 = page.locator('#levels-panel .tile[data-level="2"]');
   await expect(t2).not.toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#levels-panel .tile[data-level="1"] .st.on').first()).toBeVisible();
@@ -86,7 +86,7 @@ test('a locked tile cannot be started and says why; Escape closes the select and
 test('item restrictions are enforced in the bar and by the keys', async ({ page }) => {
   await open(page, '', '', DONE_1); // resumes on level 2: pushes only
   expect(await levelNow(page)).toBe(2);
-  await expect(page.locator('#hud-name')).toHaveText('Direct contact');
+  await expect(page.locator('#hud-text')).toHaveText('Pushes only.');
   await expect(page.locator('#items button[data-item="push"]')).toBeEnabled();
   for (const id of ['wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']) {
     const b = page.locator(`#items button[data-item="${id}"]`);
@@ -122,11 +122,12 @@ test('a challenge link to a level round-trips with the level and its rules', asy
 test('progress survives a reload, and the page resumes on the next unfinished level', async ({ page }) => {
   await open(page);
   await pushToFall(page);
-  await expect(page.locator('#r-unlock')).toContainText('Level 2 unlocked');
+  await expect(page.locator('#r-rule')).toContainText('Level 2 is open');
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('btr.progress')!));
   expect(saved.levels['1'].stars).toBeGreaterThanOrEqual(1);
   await page.reload();
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
   expect(await levelNow(page)).toBe(2);
   await page.locator('#levels-open').click();
   await expect(page.locator('#levels-panel .tile[data-level="1"] .st.on').first()).toBeVisible();
@@ -138,13 +139,12 @@ test('free play is a mode inside the select and never touches the campaign progr
   await page.locator('#levels-open').click();
   await page.locator('#lv-free').click();
   expect(await levelNow(page)).toBe(0);
-  await expect(page.locator('#hud-kind')).toHaveText('Trial');
-  await expect(page.locator('#par')).toBeHidden();
+  await expect(page.locator('#hud-kind')).toHaveText('Free play');
+  await expect(page.locator('#hud-goal')).toBeEmpty();
   await expect(page.locator('#items button:not([disabled])')).toHaveCount(9);
   await pushToFall(page);
   await expect(page.locator('#r-stars')).toBeHidden();
   await expect(page.locator('#next')).toBeHidden();
-  await expect(page.locator('#levels-btn')).toBeHidden();
   expect(await page.evaluate(() => localStorage.getItem('btr.progress'))).toBeNull();
 });
 

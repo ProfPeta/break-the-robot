@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 async function open(page: Page, query: string) {
   await page.goto(`/?hook=1&${query}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
 }
 const torso = (page: Page) => page.evaluate(() => (window as any).btr.bodyScreen('robot/torso_link') as { x: number; y: number });
 
@@ -21,7 +22,7 @@ test('plays a full round with the mouse, the robot falls, then Again restarts in
   await page.mouse.up();
 
   await expect(page.locator('#result')).toBeVisible({ timeout: 15_000 });
-  await expect(page.locator('#r-line')).toContainText('Subject is no longer upright.');
+  await expect(page.locator('#r-line')).toContainText('fell');
   const score = Number(await page.locator('#r-score').textContent());
   expect(score).toBeGreaterThan(0);
   expect(score).toBeLessThanOrEqual(96.0);
@@ -41,7 +42,7 @@ test('plays a full round with the mouse, the robot falls, then Again restarts in
   console.log(`restart (click to second frame): ${ms.toFixed(0)} ms`);
   expect(ms).toBeLessThan(1000);
   await expect(page.locator('#result')).toBeHidden();
-  await expect(page.locator('#trial')).toHaveText('2');
+  expect(await page.evaluate(() => (window as any).btr.round.inputs.length)).toBe(0);
   expect(await page.locator('#pips i.used').count()).toBe(0);
   expect(await page.evaluate(() => (window as any).btr.round.status)).toBe('running');
 });
@@ -49,7 +50,7 @@ test('plays a full round with the mouse, the robot falls, then Again restarts in
 test('a round with no pushes is won by the robot', async ({ page }) => {
   await open(page, 'seed=4&speed=12');
   await expect(page.locator('#result')).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('#r-line')).toContainText('Subject remained upright.');
+  await expect(page.locator('#r-line')).toContainText('stand');
   await expect(page.locator('#r-score')).toHaveText('0.0');
 });
 

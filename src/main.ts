@@ -607,8 +607,9 @@ async function main() {
     } else if (!isLevel) facts.push(fell && isBest ? 'Your best' : '');
     if (best !== null && !(fell && isBest)) facts.push(`Best ${best.toFixed(1)} N·s`);
     if (isLevel) {
-      if (!counted) facts.push(`Level ${lv.id} is still locked, so this is practice.`);
-      else if (rec?.newlyUnlocked.length) facts.push(`Level ${rec.newlyUnlocked[0]} is open.`);
+      // these two matter more than a best score: they go first
+      if (!counted) facts.unshift(`Level ${lv.id} is still locked, so this is practice.`);
+      else if (rec?.newlyUnlocked.length) facts.unshift(`Level ${rec.newlyUnlocked[0]} is open.`);
       else if (fell && stars > 0 && nextLv && !store.isUnlocked(nextLv)) facts.push(`Level ${nextLv.id}: ${lockReason(store, nextLv).replace(/^E/, 'e')}.`);
       else if (fell && stars > 0 && !nextLv && store.completed() === LEVELS.length) facts.push('That was the last level. It fell in all twelve.');
     }

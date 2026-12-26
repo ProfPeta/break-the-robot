@@ -53,9 +53,9 @@ test('exports the replay as a 9:16 video that ffprobe accepts', async ({ page, b
           width: 540,
           height: 960,
           caption: {
-            trial: 'Trial 14',
-            score: `${record.score.toFixed(1)} N·s`,
-            lines: ['Subject encountered a fish.', 'Subject is no longer upright.'],
+            name: 'free play',
+            score: record.score,
+            line: 'It met a fish. It fell.',
           },
           onProgress: (f: number) => progress.push(f),
         });

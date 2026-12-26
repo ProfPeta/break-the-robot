@@ -14,6 +14,7 @@ test.skip(({ browserName }) => browserName !== 'chromium', 'CDP touch input is C
 async function open(page: Page, query = `seed=9&${SLOW}`) {
   await page.goto(`/?hook=1&${query}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
   await page.waitForTimeout(600);
 }
 const inputs = (page: Page) => page.evaluate(() => JSON.parse(JSON.stringify((window as any).btr.round.inputs)) as any[]);

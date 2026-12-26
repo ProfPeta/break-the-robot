@@ -92,7 +92,7 @@ const POOLS_GLSL = 'float pool(float x) { float t = 0.5 + 0.5 * cos((x - 1.0) * 
  * the lamps where it is polished, less where it is worn. A strong force on the robot also reaches the floor under it.
  */
 export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMirrorUniforms()): THREE.Mesh {
-  const mat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.38, metalness: 0, envMapIntensity: 0.6 });
+  const mat = new THREE.MeshLambertMaterial({ color: '#ffffff' }) // its gloss is made below, for a fraction of the price of a general one;
   const focus = { value: new THREE.Vector2() };
   mat.userData['uFocus'] = focus;
   mat.onBeforeCompile = (sh) => {
@@ -117,23 +117,32 @@ export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMi
         paint *= smoothstep(-0.2, -0.02, floorC.z) * 0.7;
         vec3 fc = uFloor * clamp(1.0 + floorC.z * 1.25, 0.4, 1.6);
         fc = mix(fc, vec3(0.62), paint) * (1.0 - 0.72 * floorJoint);
-        diffuseColor.rgb = fc * (0.42 + 0.16 * pool(vWp.x) + 0.34 * exp(-fd * fd * 0.1));`)
-      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-        roughnessFactor = clamp(roughnessFactor - floorC.z * 0.9 + 0.3 * floorJoint, 0.16, 0.95);`)
+        diffuseColor.rgb = fc * (0.56 + 0.16 * pool(vWp.x) + 0.34 * exp(-fd * fd * 0.1));`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
         float bumpNear = 1.0 - smoothstep(3.0, 14.0, vViewPosition.z);
         normal = normalize((viewMatrix * vec4(normalize(vec3(floorC.xy * 0.5 * bumpNear, 1.0)), 0.0)).xyz);`)
       .replace('#include <opaque_fragment>', `
-        if (uMirrorOn > 0.0) {
+        float rough = clamp(0.38 - floorC.z * 0.9 + 0.3 * floorJoint, 0.16, 0.95);
+        vec3 wn = normalize(vec3(floorC.xy * 0.03 * bumpNear, 1.0));
+        vec3 rd = reflect(normalize(vWp - cameraPosition), wn);
+        float fres = 0.04 + 0.96 * pow(1.0 - clamp(rd.z, 0.0, 1.0), 5.0);
+        // the lamps: two rows of long boxes under the ceiling, softer where the floor is worn
+        vec2 lp = vWp.xy + rd.xy * (6.0 / max(rd.z, 0.05));
+        vec2 lq = abs(vec2(mod(lp.x + 2.0, 6.0) - 3.0, abs(lp.y - 9.0) - 4.0)) - vec2(1.7, 0.25);
+        float ls = 1.6 + 2.4 * rough;
+        float lamps = (1.0 - smoothstep(-1.2, ls, lq.x)) * (1.0 - smoothstep(-0.5, ls, lq.y)) / (1.0 + 2.0 * rough);
+        outgoingLight += (vec3(0.2) + 2.6 * lamps) * fres * (1.0 - 0.7 * rough);
+        // only near the robot, where there is something to mirror
+        if (uMirrorOn > 0.0 && fd < 4.5) {
           vec4 mp = uMirrorM * vec4(vWp, 1.0);
           vec2 muv = mp.xy / mp.w + floorC.xy * 0.012;
           // the farther from the contact, the softer: a few taps, wider below
           vec4 mc = vec4(0.0);
-          float r = 0.004 + 0.02 * roughnessFactor;
-          for (int i = 0; i < 6; i++) { float a = float(i) * 2.4; mc += texture2D(uMirror, muv + vec2(cos(a), sin(a) * 1.7) * r * sqrt((float(i) + 0.5) / 6.0)); }
-          mc /= 6.0;
-          float fres = 0.2 + 0.8 * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 3.0);
-          outgoingLight = mix(outgoingLight, mc.rgb / max(mc.a, 1e-3), mc.a * fres * uMirrorOn * (1.0 - smoothstep(0.2, 0.85, roughnessFactor)) * 0.85);
+          float r = 0.004 + 0.02 * rough;
+          for (int i = 0; i < 4; i++) { float a = float(i) * 2.4; mc += texture2D(uMirror, muv + vec2(cos(a), sin(a) * 1.7) * r * sqrt((float(i) + 0.5) / 4.0)); }
+          mc /= 4.0;
+          float mf = 0.2 + 0.8 * pow(1.0 - clamp(rd.z, 0.0, 1.0), 3.0);
+          outgoingLight = mix(outgoingLight, mc.rgb / max(mc.a, 1e-3), mc.a * mf * uMirrorOn * (1.0 - smoothstep(0.2, 0.85, rough)) * 0.85);
         }
         #include <opaque_fragment>`);
     if (force) sh.fragmentShader = sh.fragmentShader.replace('#include <fog_fragment>', 'gl_FragColor.rgb += forceSpill(vWp);\n#include <fog_fragment>');
@@ -142,6 +151,7 @@ export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMi
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN), mat);
   floor.position.z = -0.001;
   floor.name = 'floor';
+  floor.renderOrder = 1; // after the robot: what it covers is not shaded
   return floor;
 }
 
@@ -158,7 +168,7 @@ export class Hall {
 
   constructor() {
     const concrete = (key: string, tone: string, glsl: string) => {
-      const m = new THREE.MeshStandardMaterial({ color: tone, roughness: 0.9, metalness: 0, envMapIntensity: 0.55 });
+      const m = new THREE.MeshLambertMaterial({ color: tone }) // no gloss: cheap, and it fills half the screen;
       m.onBeforeCompile = (sh) => {
         sh.uniforms['uConcrete'] = { value: concreteTexture() };
         sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <project_vertex>', '#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
@@ -182,7 +192,7 @@ export class Hall {
       float holes = 1.0 - smoothstep(0.018, 0.03, length(hole));
       float lamp = pool(vWp.x) * exp(-pow((vWp.z - 2.2) * 0.5, 2.0));
       diffuseColor.rgb *= clamp(1.0 + cc.z * 1.3 + shade * 0.14, 0.4, 1.6) * (1.0 - 0.6 * max(seam, holes));
-      diffuseColor.rgb *= (0.34 + 0.75 * lamp) * (0.45 + 0.55 * smoothstep(0.0, 0.9, vWp.z)) * (1.0 - 0.75 * smoothstep(3.0, 7.0, vWp.z));`);
+      diffuseColor.rgb *= (0.46 + 0.8 * lamp) * (0.45 + 0.55 * smoothstep(0.0, 0.9, vWp.z)) * (1.0 - 0.75 * smoothstep(3.0, 7.0, vWp.z));`);
     this.wall = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, 12), wallMat);
     this.wall.rotation.x = Math.PI / 2; // faces the camera, -y
     this.wall.position.z = 6;
@@ -195,6 +205,8 @@ export class Hall {
       c.position.set(i * COLUMN_EVERY, -1.1, 6);
       this.columns.add(c);
     }
+    this.wall.renderOrder = 3; // last of the solid things
+    this.columns.children.forEach((c) => (c.renderOrder = 2));
     this.object.add(this.wall, this.columns);
   }
 
@@ -207,7 +219,7 @@ export class Hall {
 
 /** A transparent plane over the floor that only shows shadows. */
 export function makeShadowCatcher(): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(40, 40), new THREE.ShadowMaterial({ color: '#000000', opacity: 0.5 }));
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.ShadowMaterial({ color: '#000000', opacity: 0.5 }));
   m.receiveShadow = true;
   m.position.z = 0.0005;
   m.name = 'shadow-catcher';

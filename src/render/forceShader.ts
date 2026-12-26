@@ -11,6 +11,8 @@ export interface ForceUniforms {
   uForce: { value: THREE.Vector4[] };
   /** x: how strongly it covers the metal; y: how much indigo is left beyond its edge; z: 1 for the ground. */
   uForceK: { value: THREE.Vector3[] };
+  /** 0 while no light is on: every pixel skips the loop. */
+  uForceOn: { value: number };
   [k: string]: { value: unknown };
 }
 
@@ -18,15 +20,18 @@ export function makeForceUniforms(): ForceUniforms {
   return {
     uForce: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector4(0, 0, 0, 0)) },
     uForceK: { value: Array.from({ length: MAX_LIGHTS }, () => new THREE.Vector3()) },
+    uForceOn: { value: 0 },
   };
 }
 
 export function setForceLight(u: ForceUniforms, i: number, pos: THREE.Vector3 | null, p: number, ground: boolean): void {
   if (!pos || p <= 0.002) {
     u.uForce.value[i]!.w = 0;
+    u.uForceOn.value = u.uForce.value.some((f) => f.w > 0) ? 1 : 0;
     return;
   }
   u.uForce.value[i]!.set(pos.x, pos.y, pos.z, REACH_M * reachOf(p));
+  u.uForceOn.value = 1;
   u.uForceK.value[i]!.set(coverOf(p), Math.max(0, (p - 0.93) / 0.07), ground ? 1 : 0);
 }
 
@@ -39,12 +44,14 @@ const ramp = FALLOFF.slice(1)
 export const FORCE_GLSL = `
 uniform vec4 uForce[${MAX_LIGHTS}];
 uniform vec3 uForceK[${MAX_LIGHTS}];
+uniform float uForceOn;
 vec3 forceRamp(float u) {
 ${ramp}
   return ${vec(FALLOFF.at(-1)![1])};
 }
 // the metal under every light: weaker lights first, so the strongest hit stays readable
 vec3 forceTint(vec3 base, vec3 wp) {
+  if (uForceOn < 0.5) return base;
   float lum = dot(base, vec3(0.299, 0.587, 0.114));
   float form = 0.74 + 0.5 * smoothstep(0.05, 0.75, lum); // the shape of the metal stays visible inside the light
   for (int i = 0; i < ${MAX_LIGHTS}; i++) {
@@ -59,6 +66,7 @@ vec3 forceTint(vec3 base, vec3 wp) {
 // what reaches the floor: only the player's force, weaker, and none where the floor turns away from it
 vec3 forceSpill(vec3 wp) {
   vec3 sum = vec3(0.0);
+  if (uForceOn < 0.5) return sum;
   for (int i = 0; i < ${MAX_LIGHTS}; i++) {
     vec4 f = uForce[i];
     if (f.w <= 0.0 || uForceK[i].z > 0.5) continue;

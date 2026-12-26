@@ -1,23 +1,26 @@
 # Break the Robot
 
-Knock a walking humanoid robot over with as little force as you can. Real physics, a real walking policy, all in your browser.
+Make a walking robot fall with as little force as possible. It runs in your browser, on real physics.
 
-![A humanoid robot walks, survives a push, then falls to a banana peel and an ice patch](docs/media/demo.gif)
+![A robot walks through a concrete hall. A push, a patch of ice and a gust of wind make it fall. Light on its body shows where each force lands.](docs/media/demo.gif)
 
 **Play:** https://profpeta.github.io/break-the-robot/
 
 **Source:** https://github.com/ProfPeta/break-the-robot
 
-A simulated humanoid robot walks forward on a trained neural network. You get a few interventions (a push, a gust of wind,
-a banana peel, a thrown fish) and a time limit. If its pelvis tilts more than 70 degrees from upright, you win. The score is
-the total impulse you spent, in newton-seconds. Lower is better.
+The robot has no color of its own. Color is force: it appears on the metal where the force lands, spreads with its size and fades
+with it. The less light, the better you played.
+
+| Start | Play | Result |
+|---|---|---|
+| ![Start screen](docs/media/start.jpg) | ![A push lands and lights up the robot](docs/media/play.jpg) | ![The score, what happened, and the force over time](docs/media/result.jpg) |
 
 ## How to play
 
-1. The robot starts walking. A round gives you **3 interventions within 20 seconds** (some levels change that).
+1. Press **Start**. A round gives you **3 interventions within 20 seconds** (some levels change that).
 2. Choose an intervention with the keys **1 to 9** or the bar at the bottom, then use it: drag, tap or throw.
-3. If the robot falls, you win and get a slow-motion replay and a score. If it is still upright 3 seconds after your last
-   intervention has settled, the robot wins.
+3. If its pelvis tilts more than 70 degrees, it fell: you see it again in slow motion, with your score. If it is still upright 3 seconds after your last
+   intervention has settled, it stays standing and the round is over.
 4. **Again** restarts without reloading the page. **Challenge a friend** copies a link to your round. **Save video** records the
    fall as a short vertical clip (where the browser supports it).
 
@@ -33,19 +36,19 @@ the total impulse you spent, in newton-seconds. Lower is better.
 | 8 | Fish | Press on the target, drag the way it should fly. |
 | 9 | Frying pan | Press on the target, drag the way it should fly. |
 
-**Aim.** The arrow on screen is the effect: the direction you see is the direction the force or the throw takes, and the
-preview shows where a thrown item lands. **Keyboard:** left and right choose the direction, up and down the strength, height
+**Aim.** The arrow is the effect: the force or the throw goes where it points, the number at its end is what it costs, and a ring
+shows where a thrown item lands. **Keyboard:** left and right choose the direction, up and down the strength, height
 or distance; Enter, Space or F applies; Escape cancels a drag; R restarts.
 
 **Score.** A push costs its real impulse (force times time, at most 96 N·s). Every other intervention has a fixed price between
 14 and 24 N·s. The prices and how they were measured are in [`BALANCE.md`](BALANCE.md).
 
-**Sound.** A sound toggle and a music switch (classical pieces or quiet laboratory ambience) sit at the top. Both choices are
-remembered in the browser. Music loads only after you switch it on or start playing.
+**Sound.** By default you hear a quiet room, the robot's steps and its motors. Classical music and mute are under **Levels**. Both
+choices are remembered in the browser.
 
 ## Levels, stars and par
 
-The campaign has 12 levels in four chapters (Calibration, Surfaces, Procedure, Review). Each level changes one thing about the
+The campaign has 12 levels in four chapters (Walking, Ground, Balance, One try). Each level changes one thing about the
 same honest physics: a polished floor, a brisker or sideways walk, a robot that stands still, thrown objects only, one single
 attempt, ten seconds. Every level has a fixed robot, so a score on level 7 means the same for everyone; a level earns up to
 three stars (1 for a fall within the rules, 2 and 3 for beating two par scores), 36 in total, and later chapters open with stars.
@@ -66,7 +69,9 @@ fall replay exactly, and tries to beat the score.
   and why the slow-motion replay and the video are exact. Everything read from a link is validated before use.
 - **No server, no accounts, no analytics, no cookies.** Everything runs locally in the browser. What is stored there (local
   storage): your sound and music choice, and your level progress. The link fragment is never sent anywhere.
-- **Rendering:** three.js with a real-time sun shadow. The simulation does not know about rendering; the renderer only reads state.
+- **Rendering:** three.js. The light on the robot is computed from the real contact points and impulses, on one fixed scale. The
+  concrete and the worn metal are textures made from noise by `tools/make_textures.py`. The simulation does not know about rendering;
+  the renderer only reads state.
 - **Size:** the two WebAssembly files are served gzipped and inflated in the browser. Measured first load on a host that does
   no compression itself: about 7.5 MB transferred ([`DECISIONS.md`](DECISIONS.md), "First-load size").
 - Static site in TypeScript with Vite. The sounds are synthesized in the browser from the physics contacts; the music is
@@ -100,20 +105,12 @@ npm run fixtures       # regenerates model fixtures (needs uv and Python, see to
 The video-export browser test runs in an installed Chrome (Playwright channel `chrome`), because recording in real time
 needs a GPU.
 
-### Trailer
+### Pictures
 
-```sh
-npm run trailer             # trailer-16x9.mp4, trailer-9x16.mp4, teaser-5s.mp4, thumbnail.png into trailer/out/
-npm run trailer -- main     # only the main film; also: teaser, thumb; add --force to ignore caches
-npm run trailer:check       # ffprobe, loudness, peaks, black frames, safe areas
-```
+`node scripts/make-media.mjs` (with `npm run dev` running) makes the GIF, the screenshots, the social preview and the icons from
+recorded rounds, replayed through the game's own simulation.
 
-The trailer is rendered offline, one frame at a time, from recorded rounds replayed through the game's own simulation. It is
-never a screen recording. It needs `ffmpeg` and `ffprobe` on the PATH (the scripts put `.tools/bin` first; the npm packages
-`ffmpeg-static` and `ffprobe-static` are installed for that) and the installed Chrome. Details: [`trailer/README.md`](trailer/README.md).
-
-Media in this repository: `docs/media/demo.gif` is cut from the trailer by `scripts/make-demo-gif.sh`, and
-`docs/media/social-preview.png` (1200x630) is made by `node scripts/make-social-preview.mjs`.
+The trailer in [`trailer/`](trailer/README.md) shows an earlier look of the game and is outdated.
 
 ## Project layout
 
@@ -122,12 +119,13 @@ Media in this repository: `docs/media/demo.gif` is cut from the trailer by `scri
 | `src/sim/` | MuJoCo and policy wrapper, the deterministic simulation, seeded random numbers |
 | `src/game/` | rounds and rules, items, levels, stars and progress, records, challenge links, aiming, keyboard play |
 | `src/render/` | three.js viewer, robot and item models, shadows, quality governor |
+| `public/textures/`, `public/fonts/` | surface textures, the font |
 | `src/audio/` | synthesized sound effects, music instruments and scores, audio lifecycle |
 | `src/share/` | the 9:16 video export |
 | `src/ui/` | styles and the level select |
 | `public/model/` | the simulation model, robot meshes and policy |
 | `tests/`, `e2e/` | unit tests (vitest) and browser tests (Playwright) |
-| `scripts/` | balance and level validation bots, screenshot and measurement tools, the trailer pipeline |
+| `scripts/` | balance and level validation bots, screenshot, media and measurement tools, the trailer pipeline |
 | `trailer/` | the trailer: film definitions, render page, chosen rounds |
 | `tools/` | Python tools that build the simulation model, meshes and test fixtures |
 | `docs/` | safety note, licence texts, media |
@@ -145,7 +143,7 @@ Media in this repository: `docs/media/demo.gif` is cut from the trailer by `scri
 - Balance and level par values were tuned with bots that play the real rules, not with many human players.
 - First-load time depends on the network: about 7.5 MB is transferred the first time.
 - Identical replays were tested in Chromium, Firefox and WebKit through Playwright on one machine. Other browsers and devices
-  were not tested, and it has not yet been tried on a real phone.
+  were not tested, and the new look has not yet been tried on a real phone.
 
 ## Simulation, not safety advice
 
@@ -171,4 +169,4 @@ A personal project by Petr Mrázek.
 - X: [@PetaProf](https://x.com/PetaProf)
 - LinkedIn: [petr-mrazek](https://www.linkedin.com/in/petr-mrazek)
 
-This game is a small taste of something much bigger that is coming.
+Something is coming.

@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 async function open(page: Page, query: string, hash = '') {
   await page.goto(`/?hook=1&${query}${hash}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
 }
 const torso = (page: Page) => page.evaluate(() => (window as any).btr.bodyScreen('robot/torso_link') as { x: number; y: number });
 

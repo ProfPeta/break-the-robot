@@ -4,6 +4,7 @@ import { config } from '../src/config';
 async function open(page: Page, query: string) {
   await page.goto(`/?hook=1&${query}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
 }
 const inputs = (page: Page) => page.evaluate(() => (window as any).btr.round.inputs as { kind: string; item?: string }[]);
 
@@ -43,5 +44,5 @@ test('Save video: renders the replay of a finished round and offers the file', a
   await expect(btn).toBeVisible();
   await btn.click();
   await expect(page.locator('#share-status')).toContainText(/Video ready/, { timeout: 60_000 });
-  await expect(btn).toContainText('ready');
+  await expect(btn).toHaveText('Save the video');
 });

@@ -22,6 +22,7 @@ const KEY = { push: '1', wind: '2', banana: '3', ice: '4', vacuum: '5', ball: '6
 async function open(page: Page, query = `seed=7&${SLOW}`) {
   await page.goto(`/?hook=1&${query}`);
   await page.waitForFunction(() => (window as any).btr?.ready, null, { timeout: 120_000 });
+  await page.locator('#begin').click(); // the start screen lies over the walking robot
   await page.waitForTimeout(700);
 }
 /** Restart the round and let the follow camera settle (it eases to the new robot), so the screen does not drift under the test. */

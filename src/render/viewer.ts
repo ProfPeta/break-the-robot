@@ -383,8 +383,10 @@ export class Viewer {
     this.scene.background = null;
     const alpha = r.getClearAlpha();
     r.setClearAlpha(0);
+    r.shadowMap.autoUpdate = false; // the shadows of the last frame are good enough in a reflection
     r.setRenderTarget(this.mirrorTarget);
     r.render(this.scene, m);
+    r.shadowMap.autoUpdate = true;
     r.setRenderTarget(null);
     r.setClearAlpha(alpha);
     this.scene.background = bg;
