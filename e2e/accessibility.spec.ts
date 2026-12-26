@@ -50,28 +50,23 @@ test('colour scheme: the hall looks the same on a system set to light', async ({
   await ctx.close();
 });
 
-test('tab order: from Start to the nine items, and back to Levels; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
+test('tab order: the nine items, then Levels; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
   await open(page);
   const order: string[] = [];
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 10; i++) {
     await page.keyboard.press(TAB(browserName));
     order.push(String(await active(page)));
     const r = await ring(page);
     expect(r.style, `ring on ${order.at(-1)}`).not.toBe('none');
     expect(r.width).toBeGreaterThanOrEqual(2);
   }
-  expect(order).toEqual(['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']);
-  // Levels comes before the items
-  for (let i = 0; i < 9; i++) await page.keyboard.press(SHIFT_TAB(browserName));
-  expect(await active(page)).toBe('levels-open');
-  expect((await ring(page)).width).toBeGreaterThanOrEqual(2);
-  for (let i = 0; i < 9; i++) await page.keyboard.press(TAB(browserName));
+  expect(order).toEqual(['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan', 'levels-open']);
   // one more Tab leaves the page (browser UI) or wraps; the focus is not stuck on the last button
   await page.keyboard.press(TAB(browserName));
-  expect(await active(page)).not.toBe('pan');
+  expect(await active(page)).not.toBe('levels-open');
   await page.keyboard.press(SHIFT_TAB(browserName));
   await page.keyboard.press(SHIFT_TAB(browserName));
-  expect(['pan', 'fish']).toContain(await active(page));
+  expect(['levels-open', 'pan']).toContain(await active(page));
 });
 
 test('toggles carry their state: aria-pressed on mute and on the selected item', async ({ page }) => {
@@ -146,8 +141,8 @@ test('result: announced once, focus on Again, share link field has a ring, Tab d
   await page.mouse.move(t.x - 150, t.y, { steps: 5 });
   await page.mouse.up();
   await expect(page.locator('#result')).toBeVisible({ timeout: 60_000 });
-  // the panel is a plain group; one polite status line carries the outcome
-  expect(await page.locator('#result').getAttribute('role')).toBe('group');
+  // the panel is a plain region, named by its heading; one polite status line carries the outcome
+  await expect(page.getByRole('region', { name: 'Free play' })).toHaveId('result');
   expect(await page.locator('#result').getAttribute('aria-live')).toBeNull();
   const spoken = await page.locator('#announce').textContent();
   expect(spoken).toMatch(/^Free play\. .+ newton-seconds used\./);

@@ -50,7 +50,8 @@ test('plays a full round with the mouse, the robot falls, then Again restarts in
 test('a round with no pushes is won by the robot', async ({ page }) => {
   await open(page, 'seed=4&speed=12');
   await expect(page.locator('#result')).toBeVisible({ timeout: 30_000 });
-  await expect(page.locator('#r-line')).toContainText('stand');
+  await expect(page.locator('#r-line')).toHaveText(/Nobody touched it|still up|still upright|did nothing|no force/i);
+  expect(await page.evaluate(() => (window as any).btr.round.status)).not.toBe('fell');
   await expect(page.locator('#r-score')).toHaveText('0.0');
 });
 
