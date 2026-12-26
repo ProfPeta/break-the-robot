@@ -1,7 +1,8 @@
 // Dev-only: draws one item model from three angles under the game's lights. Query: item, w, h, pose (rest|air), rot=x,y,z (deg), z, sheet=1.
 import * as THREE from 'three';
-import { makeFloor, makeShadowCatcher } from '../src/render/lab';
+import { addStudio, makeFloor, makeShadowCatcher } from '../src/render/lab';
 import { createItemModel, itemModelStats, type ItemKind } from '../src/render/itemModels';
+import { texturesReady } from '../src/render/surfaces';
 
 const q = new URLSearchParams(location.search);
 const kind = (q.get('item') ?? 'ball') as ItemKind;
@@ -16,10 +17,9 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.appendChild(renderer.domElement);
 const scene = new THREE.Scene();
-scene.background = new THREE.Color('#ffffff');
-scene.add(new THREE.HemisphereLight('#ffffff', '#d4d4d4', 1.35));
-const sun = new THREE.DirectionalLight('#ffffff', 1.8);
-sun.position.set(3, -4, 6.4);
+addStudio(scene, renderer);
+const sun = new THREE.DirectionalLight('#f2f6f8', 2.6);
+sun.position.set(-4.2, -3.4, 5.6);
 sun.target.position.set(0, 0, 0.4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
@@ -31,8 +31,7 @@ sc.far = 16;
 sun.shadow.bias = -0.0004;
 sun.shadow.radius = 3;
 scene.add(sun, sun.target);
-scene.fog = new THREE.Fog('#ffffff', 8, 32);
-scene.add(makeFloor(renderer.capabilities.getMaxAnisotropy()), makeShadowCatcher());
+scene.add(makeFloor(), makeShadowCatcher());
 
 const holder = new THREE.Object3D();
 const rot = (q.get('rot') ?? '0,0,0').split(',').map((v) => (+v * Math.PI) / 180);
@@ -51,6 +50,8 @@ const views: { x: number; y: number; w: number; h: number; az: number; el: numbe
       { x: Math.round(W * 0.6), y: Math.round(H / 2), w: W - Math.round(W * 0.6), h: Math.round(H / 2), az: 70, el: 42, dist: d * 1.3 },
       { x: Math.round(W * 0.6), y: 0, w: W - Math.round(W * 0.6), h: Math.round(H / 2), az: 215, el: 28, dist: d * 1.3 },
     ];
+renderer.compile(scene, cam); // asks for the textures
+await texturesReady();
 renderer.setScissorTest(true);
 for (const v of views) {
   const az = (v.az * Math.PI) / 180, el = (v.el * Math.PI) / 180;

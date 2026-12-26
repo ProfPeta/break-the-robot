@@ -35,26 +35,28 @@ export interface ShadowTier {
   size: number;
   /** Largest device pixel ratio the renderer may use at this tier. */
   pixelRatio: number;
+  /** Size of the picture the floor mirrors, as a share of the screen. 0: only the lamps are mirrored. */
+  mirror: number;
 }
 
 /** From best to cheapest. The governor only ever steps down. */
 export const SHADOW_TIERS: readonly ShadowTier[] = [
-  { size: 2048, pixelRatio: 2 },
-  { size: 1024, pixelRatio: 1.5 },
-  { size: 0, pixelRatio: 1.25 },
+  { size: 2048, pixelRatio: 2, mirror: 0.5 },
+  { size: 1024, pixelRatio: 1.5, mirror: 0 },
+  { size: 0, pixelRatio: 1.25, mirror: 0 },
 ];
 
 /** Half-width of the square shadow box (m) across the light. It covers the robot and what is thrown at it. */
 const HALF = 2.8;
-/** Where the sun stands relative to the robot (z up). High enough that a thrown item's shadow lies close under it. */
-const SUN_DIR = new THREE.Vector3(2.4, -2.8, 6.4).normalize();
+/** Where the key light stands relative to the robot (z up): to the side it comes from, so it draws the shape of the metal. */
+const SUN_DIR = new THREE.Vector3(-4.2, -3.4, 5.2).normalize();
 const SUN_DISTANCE = 8.5;
 /** Width of the soft edge on the floor (m, radius of the filter). */
 const PENUMBRA = 0.022;
 
 /** The key light with its shadow box. `follow` keeps the box on the robot, snapped to whole texels so resting shadows never crawl. */
 export class SunShadow {
-  readonly light = new THREE.DirectionalLight('#ffffff', 1.8);
+  readonly light = new THREE.DirectionalLight('#fbf8f2', 3.4);
   private readonly right = new THREE.Vector3();
   private readonly upv = new THREE.Vector3();
   private readonly tmp = new THREE.Vector3();

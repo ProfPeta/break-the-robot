@@ -63,9 +63,25 @@ export interface SlideLevels {
   vacuum: number;
 }
 
+/** One loaded contact between the robot and the floor or an item, as it is this control step (for the force light). */
+export interface RobotContact {
+  /** Index of the robot's body. */
+  body: number;
+  foot: boolean;
+  /** The item touched, or null for the floor. */
+  item: ItemKind | null;
+  slot: number;
+  /** Normal force, in newtons. */
+  force: number;
+  /** World position. */
+  pos: [number, number, number];
+}
+
 export interface ContactFrame {
   events: ContactEvent[];
   slide: SlideLevels;
+  /** Every loaded robot contact of this step, not merged and not filtered. */
+  touching: RobotContact[];
 }
 
 export const NO_SLIDE: Readonly<SlideLevels> = { drag: 0, ice: 0, banana: 0, scrape: 0, vacuum: 0 };
@@ -254,6 +270,7 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
 
   const aggs = new Map<number, Agg>();
   const slide: SlideLevels = { drag: 0, ice: 0, banana: 0, scrape: 0, vacuum: 0 };
+  const touching: RobotContact[] = [];
   const va: number[] = [0, 0, 0];
   const vb: number[] = [0, 0, 0];
 
@@ -333,6 +350,7 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
       pk = 'robot-robot';
     }
     if (!pair) continue;
+    if (robot && (floor || it)) touching.push({ body: ga.kind === 'robot' ? b1 : b2, foot: robot.foot, item: it?.item ?? null, slot: it?.slot ?? -1, force, pos: [pos[0]!, pos[1]!, pos[2]!] });
 
     // Closing speed before this step (previous end-of-step velocities at this point).
     let speed = 0;
@@ -419,5 +437,5 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
     out.push(rest);
   }
   prev.ready = true;
-  return { events: out, slide };
+  return { events: out, slide, touching };
 }

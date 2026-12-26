@@ -1,5 +1,5 @@
 /**
- * The level select (the "Protocol" dialog): a summary line, four chapters of three tiles, and free play.
+ * The level select (the "Levels" dialog): a summary line, four chapters of three rows, and free play.
  * Pure DOM building from the progress store; main.ts opens the dialog and starts the level a tile names.
  */
 import { CHAPTERS, LEVELS, levelById, type Level } from '../game/levels';
@@ -51,50 +51,41 @@ export function renderLevelSelect(opt: LevelSelectOptions): void {
   const { store, current } = opt;
   const sum = document.getElementById('lv-summary')!;
   const done = store.completed();
-  sum.replaceChildren(
-    el('span', 'k', 'Stars'), el('b', '', `${store.totalStars()} / ${LEVELS.length * 3}`),
-    el('span', 'k', 'Completed'), el('b', '', `${done} / ${LEVELS.length}`),
-    el('span', 'k', 'Total'), el('b', '', done ? `${store.totalScore().toFixed(1)} N·s` : 'none yet'),
-  );
+  sum.textContent = `${done} / ${LEVELS.length} levels, ${store.totalStars()} / ${LEVELS.length * 3} stars`;
   const note = document.getElementById('lv-note')!;
   note.hidden = store.persistent;
   note.textContent = store.persistent ? '' : 'Progress cannot be saved in this browser. It lasts until this tab is closed.';
 
   const host = document.getElementById('lv-chapters')!;
+  let lockedSeen = false; // only the next closed level explains itself; the others do when they are focused or pressed
   host.replaceChildren(
     ...CHAPTERS.map((c) => {
       const open = store.isChapterUnlocked(c.id);
       const sec = el('section', open ? 'chapter' : 'chapter shut');
       sec.setAttribute('aria-labelledby', `chap-${c.id}`);
-      const head = el('div', 'ch-head');
-      const h = el('h3');
+      const h = el('h3', '', c.title);
       h.id = `chap-${c.id}`;
-      h.append(el('span', 'k', `Chapter ${c.id}`), document.createTextNode(' '), el('span', 'ct', c.title));
-      head.append(h);
+      let brief = '';
       if (!open) {
         const first = levelById(c.levels[0]!)!;
-        const need = starsNeeded(store.get(), first);
-        const why = need > 0 ? `${plural(c.minStars, 'star', 'stars')} in total opens it` : lockReason(store, first);
-        head.append(el('span', 'why', why));
+        if (starsNeeded(store.get(), first) > 0) brief = `Opens at ${plural(c.minStars, 'star', 'stars')}.`;
       }
-      sec.append(head, el('p', 'cb', c.brief));
+      sec.append(h);
+      if (brief) sec.append(el('p', '', brief));
       const grid = el('div', 'tiles');
       for (const id of c.levels) {
         const lv = levelById(id)!;
         const ok = store.isUnlocked(lv);
-        const stars = store.stars(lv);
         const best = store.best(lv);
-        const b = el('button', ['tile', ok ? '' : 'locked', lv.id === current ? 'cur' : ''].filter(Boolean).join(' '));
+        const b = el('button', ok ? 'tile' : lockedSeen ? 'tile locked' : 'tile locked first');
+        lockedSeen ||= !ok;
         b.type = 'button';
         b.dataset.level = String(id);
         if (!ok) b.setAttribute('aria-disabled', 'true');
         if (lv.id === current) b.setAttribute('aria-current', 'true');
-        const top = el('span', 'tt');
-        top.append(el('span', 'n', String(id).padStart(2, '0')), el('span', 't', lv.title));
-        const bot = el('span', 'tb');
-        if (ok) bot.append(starRow(stars, 16), el('span', 'bv', best === null ? 'no result' : `${best.toFixed(1)} N·s`));
-        else bot.append(icon(UI_ICON.lock, 16), el('span', 'why', lockReason(store, lv)));
-        b.append(top, bot);
+        b.append(el('span', 'n', String(id)), el('span', 't', lv.title));
+        if (ok) b.append(starRow(store.stars(lv), 18), el('span', 'bv', best === null ? '' : `${best.toFixed(1)} N·s`));
+        else b.append(el('span', 'why', lockReason(store, lv)));
         if (ok) b.addEventListener('click', () => opt.onPick(lv));
         grid.append(b);
       }
@@ -103,7 +94,6 @@ export function renderLevelSelect(opt: LevelSelectOptions): void {
     }),
   );
   const free = document.getElementById('lv-free')!;
-  free.classList.toggle('cur', current === 0);
   if (current === 0) free.setAttribute('aria-current', 'true');
   else free.removeAttribute('aria-current');
   free.onclick = () => opt.onFree();

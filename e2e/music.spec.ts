@@ -6,7 +6,7 @@ import { line, pitch, PIECES, type Piece } from '../src/audio/music-scores';
 import { mtof } from '../src/audio/music-synth';
 
 /**
- * Music verification. Every piece and the lab ambience are rendered offline in Chromium (OfflineAudioContext),
+ * Music verification. Every piece and the quiet room are rendered offline in Chromium (OfflineAudioContext),
  * checked for level, NaN, clicks and loop seams in the page, written as WAV files, and then analysed from
  * the WAV bytes in Node: spectrum, pitch of the first melody notes and note onsets against the notation.
  */
@@ -344,7 +344,7 @@ for (const piece of PIECES) {
   });
 }
 
-test('lab ambience: quiet, non-silent, a few distant electronic sounds', async ({ page }) => {
+test('quiet room: quiet, non-silent, and nothing happens in it', async ({ page }) => {
   await openBlank(page);
   const seconds = 60;
   const s = await renderInPage(page, 'lab', seconds, 9999);
@@ -358,11 +358,11 @@ test('lab ambience: quiet, non-silent, a few distant electronic sounds', async (
   const bands = bandShares(mono, sr);
   expect(bands.gt6k).toBeLessThan(0.01);
 
-  // the quiet-classical comparison: lab is at least 10 dB below the classical pieces
+  // the quiet-classical comparison: the room is at least 10 dB below the classical pieces
   const classicalRms = Math.min(...Object.values(report).map((r: any) => r?.rms ?? 1));
-  expect(20 * Math.log10(s.rms / classicalRms), 'lab is much quieter than the music').toBeLessThan(-10);
+  expect(20 * Math.log10(s.rms / classicalRms), 'the room is much quieter than the music').toBeLessThan(-10);
 
-  // distant electronics: the 1-3 kHz band, in 100 ms frames, has peaks well above its own median
+  // stillness: in 100 ms frames the 1-3 kHz band never rises well above its own median
   const frame = Math.round(0.1 * sr), band: number[] = [];
   for (let f = 0; (f + 1) * frame <= mono.length; f++) {
     const { mag, binHz } = spectrum(mono, sr, f * 0.1, 0.1, 8192);
@@ -372,8 +372,7 @@ test('lab ambience: quiet, non-silent, a few distant electronic sounds', async (
   }
   const median = [...band].sort((a, b) => a - b)[Math.floor(band.length / 2)]!;
   const events = band.filter((e) => e > median * 4).length;
-  expect(events, 'some 100 ms frames carry an electronic sound').toBeGreaterThan(2);
-  expect(events, 'but they are occasional').toBeLessThan(band.length * 0.15);
+  expect(events, 'no 100 ms frame carries an event').toBe(0);
 
   report.lab = {
     seconds, peak: +s.peak.toFixed(4), rms: +s.rms.toFixed(5), rmsDbfs: +(20 * Math.log10(s.rms)).toFixed(1),
@@ -410,7 +409,7 @@ test('live controller: starts, switches mode with a crossfade, mutes, remembers 
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
 
   // defaults, before anything is stored
-  expect(await page.evaluate(() => (window as any).__prefs.getPrefs())).toEqual({ mode: 'classical', muted: false });
+  expect(await page.evaluate(() => (window as any).__prefs.getPrefs())).toEqual({ mode: 'lab', muted: false });
 
   // start inside a real gesture, tap the music bus with an analyser
   await page.evaluate(() => {
@@ -451,9 +450,9 @@ test('live controller: starts, switches mode with a crossfade, mutes, remembers 
   await page.evaluate(() => (window as any).__prefs.setMusicMode('lab')); // goes through applyPrefs
   await page.waitForTimeout(2500); // crossfade is 1.4 s
   const lab = await rmsNow();
-  expect(lab, 'lab ambience audible').toBeGreaterThan(0.0005);
+  expect(lab, 'the quiet room is audible').toBeGreaterThan(0.0005);
   console.log(`live analyser on the music bus: classical peak-RMS ${classical.toFixed(4)}, lab ${lab.toFixed(4)}`);
-  expect(lab, 'lab is quieter than classical').toBeLessThan(classical);
+  expect(lab, 'the room is quieter than classical').toBeLessThan(classical);
   expect(await page.evaluate(() => (window as any).music.nowPlaying())).toBeNull();
 
   await page.evaluate(() => (window as any).__prefs.setMutedPref(true));

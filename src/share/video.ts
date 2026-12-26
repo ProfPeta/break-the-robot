@@ -6,17 +6,17 @@
  *  1. The record is re-simulated through `replay()` (headless, about 50x real time) and the body poses of
  *     every control step are kept in memory. Same seed + inputs = the same fall, in every browser.
  *  2. `buildTimeline` maps video seconds to simulation ticks: real-time lead-in, eased slow motion around
- *     the fall, the rest of the fall, then a held final frame with the score.
+ *     the fall, the rest of the fall, then a held picture with the score and one sentence, then the end card.
  *  3. A second, offscreen `Viewer` (own WebGL canvas, fixed size) draws the poses; the result is copied into
  *     a 2D canvas in the same task as the render (a WebGL canvas without preserveDrawingBuffer is blank
- *     afterwards, and Safari clears it eagerly), together with the lab-style caption band.
+ *     afterwards, and Safari clears it eagerly), and frame.ts writes over it.
  *  4. `canvas.captureStream(fps)` feeds a `MediaRecorder`. It records in real time, so the clip is played
  *     out in real time too: every animation frame we look at the wall clock, work out which video second
  *     it is, and draw exactly that moment. A slow device therefore drops frames but never stretches the
  *     clip. A 12 s clip takes about 12 s plus the replay to export; the tab must stay visible meanwhile.
  *     (The sim is not stepped inside the draw loop: stepping is async and costs milliseconds per tick,
  *     which would make the frame times uneven. The poses are precomputed instead.)
- *  5. During the held final frame the canvas is still redrawn every frame (a blinking cursor), otherwise
+ *  5. During the held final frame the canvas is still redrawn every frame (one faint corner pixel changes), otherwise
  *     canvas capture would emit no frames at the end and the hold would be cut off.
  *
  * `exportReplayVideo` never throws: failures come back as `{ ok: false, error }`.
@@ -26,7 +26,9 @@ import type { RoundRecord } from '../game/record';
 import { replay } from '../game/record';
 import { Viewer } from '../render/viewer';
 import type { Sim } from '../sim/sim';
-import { drawFrame, layoutFor, type Caption } from './frame';
+import { createContactState, extractContactEvents } from '../audio/contacts';
+import { ForceTracker, NO_FORCE, type ForceFrame } from '../render/force';
+import { TEXT_SHARE, drawFrame, type Caption } from './frame';
 import { buildTimeline, type PacingOptions, type Timeline } from './timeline';
 
 export type { Caption } from './frame';
@@ -55,7 +57,7 @@ export interface ExportOptions {
   prefer?: 'mp4' | 'webm';
   /** Bits per second; default scales with the frame size (about 6 Mbit/s at 1080 x 1920). */
   videoBitsPerSecond?: number;
-  /** File name without extension. Default `break-the-robot-<trial>`. */
+  /** File name without extension. Default `break-the-robot-<caption.name>`. */
   fileName?: string;
   /** 0..1: the replay takes the first 15 %, the recording the rest. */
   onProgress?: (fraction: number) => void;
@@ -150,15 +152,21 @@ export async function exportReplayVideo(opts: ExportOptions): Promise<ExportResu
     if (!mimeFull) throw new ExportError('unsupported', 'This browser cannot record video (no MediaRecorder container available).');
     aborted();
 
+    await document.fonts?.load("500 40px 'Hanken Grotesk'").catch(() => undefined);
+
     // 1. re-simulate through replay() and keep the pose of every control step
     const { record, sim } = opts;
     const poses: Float64Array[] = [];
+    const forces: ForceFrame[] = [];
+    const tracker = new ForceTracker(sim);
+    const contacts = createContactState();
     const estimate = (record.fallTick ?? 1000) + config.round.afterFallSeconds * config.sim.policyHz;
     let rep;
     try {
       rep = await replay(sim, record, {
         onTick: (round) => {
           aborted();
+          forces[round.tick] = tracker.step(round, extractContactEvents(sim, contacts));
           poses[round.tick] = sim.bodyPoses(new Float64Array(7 * sim.bodyCount));
           if (round.tick % 25 === 0) progress(0.15 * Math.min(1, round.tick / estimate));
         },
@@ -179,7 +187,6 @@ export async function exportReplayVideo(opts: ExportOptions): Promise<ExportResu
     );
 
     // 3. canvases: the 2D output, and an offscreen viewer for the 3D picture
-    const lay = layoutFor(W, H);
     const out = document.createElement('canvas');
     out.width = W;
     out.height = H;
@@ -187,23 +194,33 @@ export async function exportReplayVideo(opts: ExportOptions): Promise<ExportResu
     if (!g) throw new ExportError('unsupported', 'No 2D canvas available.');
     host = document.createElement('div');
     host.setAttribute('aria-hidden', 'true');
-    host.style.cssText = `position:fixed;left:-${W + 100}px;top:0;width:${W}px;height:${lay.viewHeight}px;overflow:hidden;pointer-events:none`;
+    host.style.cssText = `position:fixed;left:-${W + 100}px;top:0;width:${W}px;height:${H}px;overflow:hidden;pointer-events:none`;
     document.body.appendChild(host);
-    viewer = new Viewer(host, sim, { fixedSize: { width: W, height: lay.viewHeight }, cameraScale: 0.58, followY: true });
+    viewer = new Viewer(host, sim, { fixedSize: { width: W, height: H }, cameraScale: 0.72, followY: true });
+    viewer.setLookAhead(false);
+    viewer.setInsets({ top: H * 0.08, right: 0, bottom: H * TEXT_SHARE, left: 0 });
     const view = viewer.renderer.domElement;
 
-    const dt = 1 / config.sim.policyHz;
     let snap: HTMLCanvasElement | null = null; // copy of the last 3D picture for the held final frame
     const draw = (v: number, firstFrame = false) => {
       const final = v >= tl.playSec;
       const x = tl.tickAt(v);
       let source: CanvasImageSource = snap ?? view;
+      let tag: { text: string; x: number; y: number } | null = null;
       if (!(final && snap)) {
         const i = Math.min(tl.tickEnd - 1, Math.max(tl.tickStart, Math.floor(x)));
+        const pressed = forces[i + 1] ?? NO_FORCE;
         viewer!.setPoseFrame(poses[i]!, poses[i + 1]!);
+        viewer!.setForce(pressed);
         if (firstFrame) viewer!.snapCamera();
         viewer!.draw(Math.min(1, Math.max(0, x - i)));
         source = view;
+        const l = pressed.lights.at(-1);
+        if (l && !l.ground && l.p > 0.02 && !final) {
+          const w = viewer!.lightPosition(l);
+          const at = viewer!.worldScreen(w.x, w.y, w.z);
+          tag = { text: `${l.impulse.toFixed(1)} N·s`, x: at.x + W * 0.17, y: at.y };
+        }
         if (final) {
           snap = document.createElement('canvas');
           snap.width = view.width;
@@ -212,13 +229,14 @@ export async function exportReplayVideo(opts: ExportOptions): Promise<ExportResu
           source = snap;
         }
       }
-      drawFrame(g, lay, source, {
+      const held = v - tl.playSec;
+      const ease = (t: number) => 1 - (1 - Math.min(1, Math.max(0, t))) ** 3;
+      drawFrame(g, W, H, source, {
         caption: opts.caption,
-        progress: v / tl.totalSec,
         clockSec: v,
-        simSec: x * dt,
-        speed: tl.speedAt(Math.min(v, tl.playSec)),
-        final,
+        score: final ? ease(held / 0.4) : 0,
+        card: final ? ease((held - tl.holdSec / 2) / 0.5) : 0,
+        force: tag,
       });
     };
 
@@ -269,7 +287,7 @@ export async function exportReplayVideo(opts: ExportOptions): Promise<ExportResu
     const blob = new Blob(chunks, { type });
     if (blob.size < 1000) throw new ExportError('empty', 'The recording is empty.');
     progress(1);
-    const base = opts.fileName ?? `break-the-robot-${slug(opts.caption.trial) || 'replay'}`;
+    const base = opts.fileName ?? `break-the-robot-${slug(opts.caption.name) || 'replay'}`;
     return {
       ok: true,
       blob,

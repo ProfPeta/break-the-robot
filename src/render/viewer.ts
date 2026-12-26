@@ -1,7 +1,11 @@
 /** Draws the simulation. Reads state only; never writes to the sim. */
 import * as THREE from 'three';
 import type { Sim } from '../sim/sim';
-import { type BlobSpec, CONTACT_BODIES, ContactShadows, ITEM_BLOBS, makeFloor, makeMarkings, makeShadowCatcher, WindStreaks, windShape } from './lab';
+import { config } from '../config';
+import { NO_FORCE, type ForceFrame, type ForceLight } from './force';
+import { setForceLight } from './forceShader';
+import { MAX_GROUND_LIGHTS, MAX_LIGHTS } from './pressure';
+import { addStudio, type BlobSpec, CONTACT_BODIES, ContactShadows, Hall, ITEM_BLOBS, makeFloor, makeMirrorUniforms, makeShadowCatcher, WindStreaks, windShape } from './lab';
 import { QualityGovernor } from './quality';
 import { SHADOW_TIERS, SunShadow } from './shadows';
 import { createItemModel, itemKindOf, prepareItemModels } from './itemModels';
@@ -69,9 +73,8 @@ export class Viewer {
   private readonly sun: SunShadow;
   private readonly governor: QualityGovernor | null;
   private tier = 0;
-  private readonly floorMesh: THREE.Object3D;
+  private readonly floorMesh: THREE.Mesh;
   private readonly shadowCatcher: THREE.Object3D;
-  private readonly followMarks: THREE.Object3D[];
   private readonly wind = new WindStreaks();
   /** Soft blob shadows under the robot's main bodies; `contactIds` are their body indices (-1: not in this model). */
   private readonly contact: ContactShadows;
@@ -80,7 +83,15 @@ export class Viewer {
   /** The gust being drawn, as last seen in the live sim. */
   private windState: { dir: readonly [number, number]; age: number; total: number } | null = null;
   private readonly shadowFocus = new THREE.Vector3();
+  private readonly force: ReturnType<typeof robotMaterials>['force'];
+  private forceFrame: ForceFrame = NO_FORCE;
+  private readonly tmp = new THREE.Vector3();
   private lastDraw = 0;
+  private readonly hall = new Hall();
+  /** The robot and the props seen from under the floor: what the polished concrete mirrors. */
+  private readonly mirror = makeMirrorUniforms();
+  private mirrorTarget: THREE.WebGLRenderTarget | null = null;
+  private readonly mirrorCam = new THREE.PerspectiveCamera();
   private disposed = false;
   /**
    * Trailer hooks (offline rendering, never set by the game). `cameraRig` replaces the follow camera: it gets the pelvis
@@ -101,23 +112,17 @@ export class Viewer {
     const startTier = forced !== null && /^[0-2]$/.test(forced) ? Number(forced) : 0;
     this.renderer.setPixelRatio(this.fixedSize ? 1 : Math.min(devicePixelRatio, SHADOW_TIERS[startTier]!.pixelRatio));
     host.appendChild(this.renderer.domElement);
-    this.scene.background = new THREE.Color('#ffffff');
     this.camera.up.set(0, 0, 1);
-    // bright and soft: a strong hemisphere fill, one directional key light that also casts the shadow
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#d4d4d4', 1.35));
+    addStudio(this.scene, this.renderer);
     this.sun = new SunShadow(SHADOW_TIERS[startTier]!);
     this.scene.add(this.sun.light, this.sun.light.target);
-    // the floor and the far background fade into the white (no horizon line, no sky colour)
-    this.scene.fog = new THREE.Fog("#ffffff", 8, 32);
-    const aniso = this.renderer.capabilities.getMaxAnisotropy();
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.tier = startTier;
     this.governor = this.fixedSize || forced !== null ? null : new QualityGovernor(() => this.stepDown());
-    this.floorMesh = makeFloor(aniso);
+    this.force = robotMaterials(this.renderer).force;
+    this.floorMesh = makeFloor(this.force, this.mirror);
     this.shadowCatcher = makeShadowCatcher();
-    const marks = makeMarkings(aniso);
-    this.followMarks = [this.floorMesh, ...marks.follow];
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
       const o = new THREE.Object3D();
@@ -151,12 +156,10 @@ export class Viewer {
     this.contact = new ContactShadows(specs);
     this.contact.setShadowMap(this.sun.enabled);
     this.contactPos.length = specs.length;
-    this.scene.add(this.floorMesh, this.shadowCatcher, ...marks.follow, ...marks.fixed, this.wind.object, this.contact.object);
+    this.scene.add(this.hall.object, this.floorMesh, this.shadowCatcher, this.wind.object, this.contact.object);
     this.shadowCatcher.visible = this.sun.enabled;
-    const mat = new THREE.MeshStandardMaterial({ color: '#d9d9d9', roughness: 0.6 });
-    const accent = new THREE.MeshStandardMaterial({ color: '#FFD100', roughness: 0.5 });
-    const itemMats = new Map<string, THREE.MeshStandardMaterial>();
-    const outline = new THREE.LineBasicMaterial({ color: '#0a0a0a' });
+    const mat = new THREE.MeshStandardMaterial({ color: config.colors.steel, roughness: 0.6 });
+    const itemMat = new THREE.MeshStandardMaterial({ color: config.colors.muted, roughness: 0.55 });
     for (const g of sim.geoms()) {
       if (g.type === MJ_PLANE) continue;
       const isItem = this.itemBody.has(g.body);
@@ -174,15 +177,9 @@ export class Viewer {
         geo.rotateX(Math.PI / 2); // MuJoCo cylinders run along local z
       } else if (g.type === MJ_BOX) geo = new THREE.BoxGeometry(s0 * 2, s1 * 2, s2 * 2);
       if (!geo) continue;
-      let material: THREE.Material = g.body === this.pelvisIdx ? accent : mat;
+      let material: THREE.Material = mat;
       if (isItem) {
-        const key = g.rgba.join(',');
-        let m = itemMats.get(key);
-        if (!m) {
-          m = new THREE.MeshStandardMaterial({ color: new THREE.Color(g.rgba[0], g.rgba[1], g.rgba[2]), roughness: 0.55 });
-          itemMats.set(key, m);
-        }
-        material = m;
+        material = itemMat;
       }
       const mesh = new THREE.Mesh(geo, material);
       mesh.position.set(...g.pos);
@@ -193,9 +190,6 @@ export class Viewer {
       if (!isItem) this.capsules.push(mesh);
       if (isItem) {
         mesh.userData.itemPrimitive = true;
-        // a thin black outline keeps pale items (ice, cake) readable on the white floor
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 25), outline);
-        mesh.add(edges);
       }
     }
     this.useItemModels(sim);
@@ -331,23 +325,78 @@ export class Viewer {
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
 
+  /** The share of the way to go in this frame, for a motion that goes `perFrame` of it at 60 fps: the same pace at any frame rate. */
+  private pace(perFrame: number): number {
+    if (this.fixedSize) return perFrame; // the video draws a fixed number of frames per second
+    return 1 - Math.pow(1 - perFrame, Math.min(20, (performance.now() - this.lastDraw) / 16.7));
+  }
+
   private easeInsets(): void {
+    const k60 = this.pace(0.2);
     const keys = ['top', 'right', 'bottom', 'left'] as const;
     let changed = false;
     for (const k of keys) {
       const d = this.insetTarget[k] - this.inset[k];
       if (d === 0) continue;
-      this.inset[k] = Math.abs(d) > 0.5 ? this.inset[k] + d * 0.2 : this.insetTarget[k];
+      this.inset[k] = Math.abs(d) > 0.5 ? this.inset[k] + d * k60 : this.insetTarget[k];
       changed = true;
     }
     if (changed) this.applyInset();
   }
 
-  /** The floor and the tape follow the robot in whole-metre steps (their patterns repeat every metre or finer). */
+  /**
+   * Draw the scene without the hall from the camera's mirror image under the floor. The world is flipped (z → −z) instead of the
+   * camera, by the view matrix; that turns the winding round, which three.js corrects from the sign of the matrix below.
+   */
+  private drawMirror(): void {
+    const share = SHADOW_TIERS[this.tier]!.mirror;
+    this.mirror.uMirrorOn.value = share > 0 ? 1 : 0;
+    if (share <= 0) {
+      this.mirrorTarget?.dispose();
+      this.mirrorTarget = null;
+      this.mirror.uMirror.value = null;
+      return;
+    }
+    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(share).round();
+    if (!this.mirrorTarget) {
+      this.mirrorTarget = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType });
+      this.mirror.uMirror.value = this.mirrorTarget.texture;
+    } else if (this.mirrorTarget.width !== size.x || this.mirrorTarget.height !== size.y) this.mirrorTarget.setSize(size.x, size.y);
+    const { camera, mirrorCam: m, renderer: r } = this;
+    camera.updateMatrixWorld();
+    // a camera below the floor looking up along the mirrored line of sight; its picture is the reflection upside down
+    const dir = new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld);
+    m.position.copy(camera.position).setZ(-camera.position.z);
+    m.up.set(0, 0, -1);
+    m.lookAt(m.position.x + dir.x, m.position.y + dir.y, m.position.z - dir.z);
+    m.updateMatrixWorld();
+    // mirrored left to right against the real picture, and with the same shift for the panels over the scene
+    m.projectionMatrix.copy(camera.projectionMatrix);
+    const e = m.projectionMatrix.elements;
+    e[8] = -e[8]!;
+    m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
+    this.mirror.uMirrorM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
+    const hidden = [this.floorMesh, this.shadowCatcher, this.contact.object, this.hall.object, this.wind.object];
+    const was = hidden.map((o) => o.visible);
+    for (const o of hidden) o.visible = false;
+    const bg = this.scene.background;
+    this.scene.background = null;
+    const alpha = r.getClearAlpha();
+    r.setClearAlpha(0);
+    r.setRenderTarget(this.mirrorTarget);
+    r.render(this.scene, m);
+    r.setRenderTarget(null);
+    r.setClearAlpha(alpha);
+    this.scene.background = bg;
+    hidden.forEach((o, i) => (o.visible = was[i]!));
+  }
+
+  /** The floor plane follows the robot; its marks stay where they are in the world. */
   private floorFollow(): void {
-    const x = Math.round(this.target.x);
-    for (const o of this.followMarks) o.position.x = x;
+    this.floorMesh.position.set(this.target.x, this.target.y, -0.001);
+    ((this.floorMesh.material as THREE.Material).userData['uFocus'].value as THREE.Vector2).set(this.target.x, this.target.y);
     this.shadowCatcher.position.set(this.target.x, this.target.y, 0.0005);
+    this.hall.follow(this.target);
     // the light and its shadow box ride along with the robot
     this.sun.follow(this.shadowFocus.set(this.target.x, this.target.y, 0.4));
   }
@@ -381,6 +430,7 @@ export class Viewer {
     sim.bodyPoses(this.prev);
     sim.bodyPoses(this.curr);
     this.target.set(this.curr[7 * this.pelvisIdx]!, 0, 0.8);
+    this.forceFrame = NO_FORCE;
   }
 
   /**
@@ -405,9 +455,30 @@ export class Viewer {
     removeEventListener('orientationchange', this.onResize);
     this.resizeObserver?.disconnect();
     this.sun.dispose();
+    this.mirrorTarget?.dispose();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     this.renderer.domElement.remove();
+  }
+
+  /** The force on the robot at the pose last pushed. Kept apart from the poses, so a replay can show it too. */
+  setForce(f: ForceFrame): void {
+    this.forceFrame = f;
+  }
+
+  /** Where a light is in the world now (it is pinned to the body it landed on). */
+  lightPosition(l: ForceLight, out = new THREE.Vector3()): THREE.Vector3 {
+    const o = this.bodies[l.body]!;
+    return out.set(...l.local).applyQuaternion(o.quaternion).add(o.position);
+  }
+
+  private updateForce(): void {
+    const ground = this.forceFrame.lights.filter((l) => l.ground);
+    const player = this.forceFrame.lights.filter((l) => !l.ground);
+    for (let i = 0; i < MAX_LIGHTS; i++) {
+      const l = i < MAX_GROUND_LIGHTS ? ground[i] : player[i - MAX_GROUND_LIGHTS];
+      setForceLight(this.force, i, l ? this.lightPosition(l, this.tmp) : null, l?.p ?? 0, l?.ground ?? false);
+    }
   }
 
   /** Call once per physics/control step with the fresh state. */
@@ -452,17 +523,18 @@ export class Viewer {
     }
     for (let i = 0; i < this.contactIds.length; i++) this.contactPos[i] = this.bodies[this.contactIds[i]!]!.position;
     this.contact.update(this.contactPos);
+    this.updateForce();
     this.easeInsets();
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
     const rig = this.cameraRig;
     if (rig) rig(pelvis, this.camera, this.target);
-    else this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), 0.08);
+    else this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), this.pace(0.08));
     // a narrow or covered screen sees little of the floor ahead: pull the camera back, and look a little ahead of the robot
     // (the offscreen video viewer keeps its fixed framing: pulled back by the aspect only)
     const { back, ahead } = this.fixedSize ? { back: Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect)), ahead: 0 } : this.framing();
     const k = this.cameraScale;
-    this.aheadK += (this.aheadTarget - this.aheadK) * 0.08;
+    this.aheadK += (this.aheadTarget - this.aheadK) * this.pace(0.08);
     const lookX = this.target.x + ahead * this.aheadK;
     if (!rig) {
       this.camera.position.set(lookX + 1.1 * back * k, this.target.y - 3.7 * back * k, 1.5 + 0.4 * (back - 1));
@@ -476,6 +548,7 @@ export class Viewer {
     this.lastDraw = now;
     const ws = this.windState;
     this.wind.update(dt, ws?.dir ?? [1, 0], ws ? windShape(ws.age + alpha, ws.total) : 0, this.target);
+    this.drawMirror();
     this.renderer.render(this.scene, this.camera);
   }
 }

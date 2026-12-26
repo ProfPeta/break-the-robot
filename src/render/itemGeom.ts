@@ -283,38 +283,6 @@ export class Part {
     g.computeBoundingSphere();
     return g;
   }
-
-  /**
-   * The shell for an inverted-hull outline: every vertex pushed out along the normal that is averaged over all vertices at
-   * the same place, so hard edges do not open cracks. Draw it black with back faces only.
-   */
-  hullGeometry(thickness: number): THREE.BufferGeometry {
-    const key = (i: number) => `${Math.round(this.pos[3 * i]! * 2e4)},${Math.round(this.pos[3 * i + 1]! * 2e4)},${Math.round(this.pos[3 * i + 2]! * 2e4)}`;
-    const sums = new Map<string, V3>();
-    for (let i = 0; i < this.vertexCount; i++) {
-      const k = key(i);
-      const s = sums.get(k) ?? [0, 0, 0];
-      s[0] += this.nor[3 * i]!;
-      s[1] += this.nor[3 * i + 1]!;
-      s[2] += this.nor[3 * i + 2]!;
-      sums.set(k, s);
-    }
-    const pos: number[] = [];
-    for (let i = 0; i < this.vertexCount; i++) {
-      let n: V3 = sums.get(key(i))!;
-      let l = Math.hypot(n[0], n[1], n[2]);
-      if (l < 0.35) {
-        n = [this.nor[3 * i]!, this.nor[3 * i + 1]!, this.nor[3 * i + 2]!];
-        l = 1;
-      }
-      pos.push(this.pos[3 * i]! + (n[0] / l) * thickness, this.pos[3 * i + 1]! + (n[1] / l) * thickness, this.pos[3 * i + 2]! + (n[2] / l) * thickness);
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setIndex(this.vertexCount > 65535 ? new THREE.Uint32BufferAttribute(this.idx, 1) : new THREE.Uint16BufferAttribute(this.idx, 1));
-    g.computeBoundingSphere();
-    return g;
-  }
 }
 
 /** A circle of n points at height z, counter-clockwise seen from +z; `mod(angle)` scales the radius. */
@@ -358,38 +326,4 @@ export function rrRing(hw: number, hd: number, r: number, z: number, nc: number,
 export function lathe(profile: readonly (readonly [number, number, RGB])[], seg: number, extra?: (c: RGB, p: V3, n: V3, i: number, j: number) => RGB, opts: { flip?: boolean } = {}): Part {
   const rings = profile.map(([r, z]) => circleRing(seg, r, z));
   return new Part().loft(rings, (p, n, i, j) => (extra ? extra(profile[i]![2], p, n, i, j) : profile[i]![2]), { flip: opts.flip });
-}
-
-/**
- * A flat black ring just outside a closed outline (points in the xy plane), lying on the floor and facing down so that the
- * back-face outline material shows it from above. This outlines flat things (ice, peel) where a shell around them would not.
- */
-export function floorOutline(poly: readonly (readonly [number, number])[], width: number, z: number): Part {
-  const n = poly.length;
-  let area = 0;
-  for (let i = 0; i < n; i++) {
-    const a = poly[i]!, b = poly[(i + 1) % n]!;
-    area += a[0] * b[1] - b[0] * a[1];
-  }
-  const sgn = area >= 0 ? 1 : -1; // counter-clockwise polygon: the outward normal of an edge is its direction turned right
-  const inner: V3[] = [];
-  const outer: V3[] = [];
-  for (let i = 0; i < n; i++) {
-    const a = poly[(i + n - 1) % n]!, p = poly[i]!, b = poly[(i + 1) % n]!;
-    const n1 = [(p[1] - a[1]) * sgn, -(p[0] - a[0]) * sgn];
-    const n2 = [(b[1] - p[1]) * sgn, -(b[0] - p[0]) * sgn];
-    const l1 = Math.hypot(n1[0]!, n1[1]!) || 1;
-    const l2 = Math.hypot(n2[0]!, n2[1]!) || 1;
-    let nx = n1[0]! / l1 + n2[0]! / l2;
-    let ny = n1[1]! / l1 + n2[1]! / l2;
-    const l = Math.hypot(nx, ny) || 1;
-    nx /= l;
-    ny /= l;
-    // keep the ring width even around a corner
-    const cosHalf = Math.max(0.5, (n1[0]! / l1) * nx + (n1[1]! / l1) * ny);
-    inner.push([p[0], p[1], z]);
-    outer.push([p[0] + (nx * width) / cosHalf, p[1] + (ny * width) / cosHalf, z]);
-  }
-  // the winding of a polygon given clockwise is the other way round
-  return new Part().loft([inner, outer], [0, 0, 0], { closed: true, flip: sgn < 0 });
 }

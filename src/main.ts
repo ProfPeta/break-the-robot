@@ -3,7 +3,7 @@ import { config } from './config';
 import { Aim } from './game/aim';
 import { ITEM_GESTURE, ITEM_LABEL, ITEM_ORDER, type ItemId } from './game/items';
 import { Round, costOf, type Intervention } from './game/round';
-import { resultLines, trialHeading, type ItemKind, type RoundSummary, type Side } from './game/protocol';
+import { resultLine, type ItemKind, type RoundSummary, type Side } from './game/protocol';
 import { Rng } from './sim/rng';
 import { challengeFromHash, challengeToHash } from './game/challenge';
 import { recordOf, replay } from './game/record';
@@ -20,8 +20,11 @@ import { ANGLE_STEP, LEVEL_STEP, describeLevel, keyboardIntervention } from './g
 import type { RoundRecord } from './game/record';
 import { applyPrefs, getPrefs, setMusicMode, setMutedPref } from './audio/prefs';
 import { loadSim, type LoadStage } from './loadSim';
-import { GESTURE_ICON, ITEM_ICON, UI_ICON, icon } from './ui/icons';
+import { ITEM_ICON, UI_ICON, icon } from './ui/icons';
+import { chartSvg, chartTitle, peakOf, type ChartInput } from './ui/forceChart';
+import { drawPlate, scaleOf } from './render/pressure';
 import { Viewer } from './render/viewer';
+import { ForceTracker, NO_FORCE, type ForceFrame } from './render/force';
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -37,10 +40,10 @@ const SHORT: Record<ItemId, string> = {
 /** What to do, per gesture (and per item where the gesture needs a different sentence). */
 const HINT: Record<(typeof ITEM_GESTURE)[ItemId], string> = {
   'drag-body': 'Drag from the robot to push it',
-  'drag-direction': 'Drag anywhere to blow the wind',
-  'tap-floor': 'Tap the floor ahead of the robot',
-  'drag-floor': 'Press where it starts, drag where it drives',
-  'drag-aim': 'Press on the target, drag the way it should fly',
+  'drag-direction': 'Drag anywhere to blow',
+  'tap-floor': 'Tap the floor in front of it',
+  'drag-floor': 'Drag along the floor',
+  'drag-aim': 'Drag from the robot to throw it',
 };
 
 /** Best fell score of this browser session (sessionStorage only: gone when the tab closes, never sent anywhere). */
@@ -56,6 +59,31 @@ const readBest = (): number | null => {
 const writeBest = (v: number) => {
   try {
     sessionStorage.setItem(BEST_KEY, String(v));
+  } catch {
+    /* ignore */
+  }
+};
+
+/** Peak force of the best round, per level (0 = free play, this session only): the dashed line of the force chart. */
+const PEAK_KEY = 'btr.peaks';
+const readPeak = (id: number): number | null => {
+  try {
+    const v = (JSON.parse((id ? localStorage : sessionStorage).getItem(PEAK_KEY) ?? '{}') as Record<string, unknown>)[id];
+    return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null;
+  } catch {
+    return null;
+  }
+};
+const writePeak = (id: number, v: number) => {
+  try {
+    const box = id ? localStorage : sessionStorage;
+    let all: Record<string, unknown> = {};
+    try {
+      all = JSON.parse(box.getItem(PEAK_KEY) ?? '{}') as Record<string, unknown>;
+    } catch {
+      /* start again */
+    }
+    box.setItem(PEAK_KEY, JSON.stringify({ ...all, [id]: Math.round(v) }));
   } catch {
     /* ignore */
   }
@@ -80,15 +108,13 @@ const writeLast = (id: number) => {
 };
 const tenth = (x: number) => Math.round(x * 10) / 10;
 
-/** Puts a line icon in front of the label of a result button. */
-const withIcon = (btn: HTMLElement, inner: string) => btn.prepend(icon(inner, 20));
 const setLabel = (btn: HTMLElement, text: string) => {
   const lbl = btn.querySelector('.lbl');
   if (lbl) lbl.textContent = text;
   else btn.textContent = text;
 };
 
-/** Loading screen: three segments that fill as the real steps finish, and the name of the step still running. */
+/** Loading screen: three lines that fill as the real steps finish, and the name of the step still running. */
 const STAGES: { id: LoadStage; text: string }[] = [
   { id: 'physics', text: 'Loading physics' },
   { id: 'policy', text: 'Loading policy' },
@@ -103,7 +129,7 @@ const loadingProgress = () => {
     segs.forEach((el, i) => {
       el.className = done.has(STAGES[i]!.id) ? 'on' : i === next ? 'now' : '';
     });
-    if (text) text.textContent = next < 0 ? 'Preparing subject' : STAGES[next]!.text;
+    if (text) text.textContent = next < 0 ? 'Almost there' : STAGES[next]!.text;
   };
   return (stage: LoadStage) => {
     done.add(stage);
@@ -137,20 +163,24 @@ async function main() {
   const round = new Round(sim);
   const viewer = new Viewer($('app'), sim);
   viewer.renderer.domElement.setAttribute('role', 'img');
-  viewer.renderer.domElement.setAttribute('aria-label', 'A humanoid robot walking in a white laboratory');
+  viewer.renderer.domElement.setAttribute('aria-label', 'A humanoid robot walking in the dark');
   let trial = 0;
+  /** The start screen is up: the robot walks behind it. */
+  let waiting = true;
+  /** The force that is on the screen now. */
+  let drawn: ForceFrame = NO_FORCE;
   let shownResult = false;
   let lastRecord: RoundRecord | null = null;
-  let lastLines: string[] = [];
+  let lastLine = '';
   let exporting = false;
   let videoReady: { blob: Blob; filename: string } | null = null;
   const kb = { angle: 0, level: 0.5, touched: false };
   let started = false;
   let item: ItemId = 'push';
-  /** The challenge ticket: a stub and a message; an unusable link is a quiet notice with the message only. */
+  /** The challenge line, or a quiet notice about a link that cannot be used. */
   function banner(kind: 'ticket' | 'notice', tag: string | null, msg: string) {
     const el = $('challenge');
-    el.className = kind === 'notice' ? 'notice' : '';
+    el.className = kind;
     const parts: HTMLElement[] = [];
     if (tag) parts.push(Object.assign(document.createElement('span'), { className: 'tag', textContent: tag }));
     parts.push(Object.assign(document.createElement('span'), { className: 'msg', textContent: msg }));
@@ -161,20 +191,26 @@ async function main() {
   /** The level being played (0 = free play). */
   let current: Level = FREE_PLAY;
   // Challenge from the URL: the level (with its rules), the seed, and the challenger's score to beat (found by replaying their inputs).
-  let challenge: { level: Level; seed: number; target: number | null } | null = null;
+  let challenge: { level: Level; seed: number; target: number | null; peak: number } | null = null;
   const parsed = challengeFromHash(location.hash);
   if (parsed && !parsed.ok) {
     banner('notice', null, `This challenge link cannot be used. ${parsed.reason}`);
   } else if (parsed?.ok) {
-    const r = await replay(sim, parsed.value);
+    const tracker = new ForceTracker(sim);
+    const seen = createContactState();
+    let peak = 0;
+    const r = await replay(sim, parsed.value, { onTick: (rd) => (peak = Math.max(peak, tracker.step(rd, extractContactEvents(sim, seen)).newtons)) });
     const lv = levelById(parsed.value.level) ?? FREE_PLAY;
-    challenge = { level: lv, seed: parsed.value.seed, target: r.round.status === 'fell' ? r.round.impulse : null };
+    challenge = { level: lv, seed: parsed.value.seed, target: r.round.status === 'fell' ? r.round.impulse : null, peak };
     const where = lv.id ? `Level ${lv.id}. ` : '';
-    banner('ticket', 'Challenge', challenge.target === null ? `${where}The previous subject remained upright. Do better.` : `${where}Beat ${challenge.target.toFixed(1)} N·s.`);
+    banner('ticket', 'Challenge', challenge.target === null ? `${where}Their robot never fell. Make yours fall.` : `${where}Beat ${challenge.target.toFixed(1)} N·s.`);
   }
 
   // Pose history of the live round, for the slow-motion replay of the fall (no re-simulation needed).
   let history: Float64Array[] = [];
+  /** The force on the robot at every recorded pose (same index as `history`). */
+  let forces: ForceFrame[] = [];
+  const force = new ForceTracker(sim);
   const snapPoses = () => history.push(sim.bodyPoses(new Float64Array(7 * sim.bodyCount)));
   const framePoses = (f: Float64Array) => ({ bodyPoses: (out: Float64Array) => (out.set(f), out) }) as unknown as Sim;
   const REPLAY_SLOW = 0.25;
@@ -194,6 +230,13 @@ async function main() {
   const sfx = createSfx();
   const contacts = createContactState();
   let soundedInputs = 0;
+  /** How fast the robot's joints move on average, 0..1: what its motors sound like. */
+  const motorLevel = () => {
+    const v = sim.data.qvel;
+    let sum = 0;
+    for (let i = 0; i < sim.model.nu; i++) sum += Math.abs(v[6 + i]!); // the first six are the free joint of the pelvis
+    return Math.min(1, sum / sim.model.nu / 2.5);
+  };
   const music = createMusic();
   applyPrefs(music);
   // Audio starts inside a user gesture (pointerdown/up, touchend, click or a key: each browser counts a different one),
@@ -207,21 +250,14 @@ async function main() {
   });
   const modeBtn = $<HTMLButtonElement>('music-mode');
   const muteBtn = $<HTMLButtonElement>('mute');
-  // icons: a note in the segmented music switch, a speaker (with a cross when muted) on the sound toggle
-  modeBtn.prepend(icon(UI_ICON.note, 20));
-  $('about').append(icon(UI_ICON.info, 24));
-  const opts = modeBtn.querySelectorAll<HTMLElement>('.opt');
   const syncSound = () => {
     const p = getPrefs();
+    const quiet = p.mode !== 'classical';
     modeBtn.dataset.mode = p.mode;
-    opts[0]!.classList.toggle('on', p.mode === 'classical');
-    opts[1]!.classList.toggle('on', p.mode !== 'classical');
-    modeBtn.dataset.tip = p.mode === 'classical' ? 'Music: classical' : 'Music: lab';
-    modeBtn.setAttribute('aria-label', p.mode === 'classical' ? 'Music: classical. Switch to laboratory ambience.' : 'Music: laboratory ambience. Switch to classical.');
-    const sound = p.muted ? 'Sound: off' : 'Sound: on';
-    muteBtn.dataset.tip = p.muted ? 'Sound off' : 'Sound on';
-    muteBtn.replaceChildren(icon(p.muted ? UI_ICON.speakerOff : UI_ICON.speakerOn, 24));
-    muteBtn.setAttribute('aria-label', sound);
+    modeBtn.textContent = quiet ? 'Music: off' : 'Music: on';
+    modeBtn.setAttribute('aria-pressed', String(!quiet));
+    muteBtn.textContent = p.muted ? 'Sound: off' : 'Sound: on';
+    muteBtn.setAttribute('aria-label', muteBtn.textContent);
     muteBtn.setAttribute('aria-pressed', String(!p.muted));
   };
   modeBtn.addEventListener('click', () => {
@@ -234,26 +270,23 @@ async function main() {
   });
   syncSound();
 
-  // icons of the result buttons, and the About panel (a <dialog>: Esc closes it, Tab stays inside, focus returns to its button)
-  withIcon($('again'), UI_ICON.again);
-  withIcon($('challenge-btn'), UI_ICON.link);
-  withIcon($('video-btn'), UI_ICON.film);
+  // the About panel is a <dialog>: Esc closes it, Tab stays inside, focus returns to its button
   $('about-close').append(icon(UI_ICON.close, 24));
   $('levels-close').append(icon(UI_ICON.close, 24));
-  $('levels-open').prepend(icon(UI_ICON.protocol, 24));
-  withIcon($('next'), UI_ICON.next);
-  withIcon($('levels-btn'), UI_ICON.protocol);
-  for (const sp of document.querySelectorAll('#r-stars .st')) sp.append(icon(UI_ICON.star, 28));
-  // "Find me": plain links built from config.links; an entry with no url (or not https) is skipped
+  for (const sp of document.querySelectorAll('#r-stars .st')) sp.append(icon(UI_ICON.star, 20));
+  $('tagline').textContent = config.tagline;
+  // the one quiet line, a link when an X profile is set
+  const profile = config.links.find((l) => l.name === 'X' && /^https:\/\//.test(l.url));
+  for (const el of document.querySelectorAll('.hint-line')) {
+    el.replaceChildren(profile ? Object.assign(document.createElement('a'), { href: profile.url, target: '_blank', rel: 'noopener noreferrer', textContent: config.hint }) : config.hint);
+  }
+  // the author's profiles from config.links; an entry with no url (or not https) is skipped
   const links = config.links.filter((l) => /^https:\/\//.test(l.url));
   if (links.length) {
-    $('about-links').querySelector('ul')!.replaceChildren(
+    $('about-links').replaceChildren(
       ...links.map((l) => {
-        const a = Object.assign(document.createElement('a'), { href: l.url, target: '_blank', rel: 'noopener noreferrer' });
-        a.append(Object.assign(document.createElement('span'), { className: 'n', textContent: l.name }));
-        if (l.handle) a.append(' ', Object.assign(document.createElement('span'), { className: 'h', textContent: l.handle }));
         const li = document.createElement('li');
-        li.append(a);
+        li.append(Object.assign(document.createElement('a'), { href: l.url, target: '_blank', rel: 'noopener noreferrer', textContent: l.name }));
         return li;
       }),
     );
@@ -262,7 +295,10 @@ async function main() {
   const aboutPanel = $<HTMLDialogElement>('about-panel');
   const aboutBtn = $('about');
   aboutBtn.addEventListener('click', () => {
-    if (!aboutPanel.open) aboutPanel.showModal();
+    if (!aboutPanel.open) {
+      aboutPanel.showModal();
+      aboutPanel.scrollTop = 0;
+    }
   });
   $('about-close').addEventListener('click', () => aboutPanel.close());
   aboutPanel.addEventListener('click', (e) => {
@@ -295,7 +331,7 @@ async function main() {
     const cost = document.createElement('span');
     cost.className = 'cost';
     cost.textContent = costText(id);
-    b.append(key, icon(ITEM_ICON[id], 24), name, cost);
+    b.append(key, icon(ITEM_ICON[id], 22), name, cost);
     b.addEventListener('click', (e) => {
       selectItem(id);
       if (e.detail === 0) kbShow(); // chosen from the keyboard: show the arrow-key help
@@ -306,9 +342,7 @@ async function main() {
   function selectItem(id: ItemId) {
     item = id;
     for (const [k, b] of buttons) b.setAttribute('aria-pressed', String(k === id));
-    const g = ITEM_GESTURE[id];
-    $('hint-text').textContent = HINT[g];
-    $('hint').querySelector('.pict')!.replaceChildren(icon(GESTURE_ICON[g], 28, 32));
+    $('hint-text').textContent = HINT[ITEM_GESTURE[id]];
     if (kb.touched) kbShow();
   }
   const syncBar = () => {
@@ -323,7 +357,7 @@ async function main() {
       const ok = round.allows(id);
       b.classList.toggle('n', !ok);
       if (ok) b.removeAttribute('data-tip');
-      else b.dataset.tip = 'Not permitted';
+      else b.dataset.tip = 'Not in this level';
     }
     if (!round.allows(item)) selectItem(ITEM_ORDER.find((id) => round.allows(id)) ?? 'push');
   };
@@ -333,19 +367,22 @@ async function main() {
     const result = $('result');
     const topBox = $('top').getBoundingClientRect();
     const phone = matchMedia('(max-width: 640px) and (min-height: 501px)').matches;
-    // the result slip stands at the right (everywhere but on a phone, where it sits at the bottom): it only has to clear the sound buttons
-    const reserve = phone ? topBox.bottom : $('sound').getBoundingClientRect().bottom;
-    document.documentElement.style.setProperty('--top-reserve', `${Math.ceil(reserve + 8)}px`);
-    const ins = { top: phone ? topBox.bottom + 6 : 0, right: 0, bottom: 0, left: 0 };
-    if (!result.hidden) {
+    // on a phone the result covers the lower part of the screen, elsewhere it is a column at the right
+    document.documentElement.style.setProperty('--top-reserve', `${Math.round(innerHeight * 0.2)}px`);
+    const ins = { top: phone ? 64 : 0, right: 0, bottom: 0, left: 0 };
+    if (waiting) {
+      const p = $('tagline').getBoundingClientRect();
+      const b = $('begin').getBoundingClientRect();
+      if (phone) [ins.top, ins.bottom] = [p.bottom - 24, innerHeight - b.top + 8];
+      else ins.left = Math.min(innerWidth * 0.42, p.right);
+    } else if (!result.hidden) {
       const r = result.getBoundingClientRect();
-      if (!phone) {
-        // the slip stands at the right: the robot (and the slow-motion replay of the fall) is centred in what is left
-        ins.right = innerWidth - r.left + 8;
-      } else {
-        ins.bottom = innerHeight - r.top + 8;
-      }
-    } else if (!dock.hidden) ins.bottom = dock.offsetHeight;
+      if (phone) [ins.top, ins.bottom] = [16, innerHeight - r.top + 4];
+      else ins.right = innerWidth - r.left + 8;
+    } else {
+      if (phone) ins.top = topBox.bottom + 6;
+      if (!dock.hidden) ins.bottom = dock.offsetHeight;
+    }
     viewer.setInsets(ins);
   };
   addEventListener('resize', layout);
@@ -368,29 +405,24 @@ async function main() {
     );
   };
 
-  /** Header of the HUD and its par meter for the level being played (free play shows neither). */
-  const parScale = () => current.par.two * 1.5;
+  /** The level in two lines, shown until the first intervention. */
   const setupHud = () => {
     const lv = current;
     const on = lv.id !== 0;
     document.body.dataset.mode = on ? 'level' : 'free';
-    $('hud-kind').textContent = on ? 'Level' : 'Trial';
-    $('trial').textContent = String(on ? lv.id : trial);
-    $('hud-brief').hidden = !on;
-    $('hud-name').textContent = lv.title;
+    $('hud-kind').textContent = on ? 'Level' : 'Free play';
+    $('trial').textContent = on ? String(lv.id) : '';
     $('hud-text').textContent = lv.brief;
-    $('par').hidden = !on;
-    $('hud').querySelector('.max')!.textContent = `/ ${round.timeLimit} `;
-    if (on) {
-      const sc = parScale();
-      $('par-m3').style.left = `${(lv.par.three / sc) * 100}%`;
-      $('par-m2').style.left = `${(lv.par.two / sc) * 100}%`;
-      $('par-l3').style.left = `${(lv.par.three / sc) * 100}%`;
-      $('par-l2').style.left = `${(lv.par.two / sc) * 100}%`;
-      const tag = (n: number, v: number) => [`${n}`, Object.assign(document.createElement('span'), { className: 'w', textContent: ' stars' }), ` · ${v}`];
-      $('par-l3').replaceChildren(...tag(3, lv.par.three));
-      $('par-l2').replaceChildren(...tag(2, lv.par.two));
-    }
+    $('hud-goal').textContent = on ? `Three stars: ${lv.par.three} N·s` : '';
+  };
+  const acted = () => {
+    started = true;
+    $('hint').hidden = true;
+    document.body.classList.add('acted');
+    viewer.setLookAhead(false); // it can go either way now
+    renderPips();
+    syncBar();
+    layout();
   };
 
   const start = (lv: Level = current) => {
@@ -401,14 +433,17 @@ async function main() {
     writeLast(lv.id);
     viewer.reset(sim);
     history = [];
+    forces = [NO_FORCE];
+    force.reset();
     snapPoses();
     replayI = -1;
     replayT = 0;
     $('share-status').textContent = '';
     $('share-link').hidden = true;
     $('announce').textContent = '';
-    document.body.classList.remove('is-result');
+    document.body.classList.remove('is-result', 'acted');
     viewer.setLookAhead(true);
+    viewer.setForce(NO_FORCE);
     shownResult = false;
     $('result').hidden = true;
     $('dock').hidden = false;
@@ -422,25 +457,35 @@ async function main() {
     sfx.stopAll();
     soundedInputs = 0;
     acc = 0;
+    drawn = NO_FORCE;
   };
 
   const aim = new Aim($('app'), viewer, sim, {
     item: () => item,
     canAct: () => round.canUse(item),
     onIntervention: (p) => {
-      if (round.schedule(p)) {
-        started = true;
-        $('hint').hidden = true;
-        renderPips();
-        syncBar();
-      }
+      if (round.schedule(p)) acted();
     },
   });
+
+  /** Leave the start screen. The button gives a fresh round; a drag on the robot just plays on. */
+  const begin = (fresh: boolean) => {
+    if (!waiting) return;
+    waiting = false;
+    document.body.classList.remove('is-start');
+    if (fresh) start();
+    else layout();
+  };
+  $('begin').addEventListener('click', () => begin(true));
+  viewer.renderer.domElement.addEventListener('pointerdown', () => begin(false), true);
 
   /** Move to another level (or free play): the challenge context ends, the progress stays. */
   const go = (lv: Level) => {
     if (exporting) return;
     challenge = null;
+    $('challenge').hidden = true;
+    waiting = false;
+    document.body.classList.remove('is-start');
     aim.enabled = true;
     start(lv);
   };
@@ -472,7 +517,6 @@ async function main() {
     here?.scrollIntoView({ block: 'nearest' });
   };
   $('levels-open').addEventListener('click', () => openLevels($('levels-open')));
-  $('levels-btn').addEventListener('click', () => openLevels($('levels-btn')));
   $('levels-close').addEventListener('click', () => levelsPanel.close());
   levelsPanel.addEventListener('click', (e) => {
     if (e.target === levelsPanel) levelsPanel.close();
@@ -486,7 +530,8 @@ async function main() {
   const showResult = () => {
     shownResult = true;
     $('kb').hidden = true;
-    sfx.setSlides({});
+    sfx.setSlides({ drag: 0, ice: 0, banana: 0, scrape: 0, vacuum: 0 });
+    sfx.setMotors(0);
     aim.enabled = false;
     aim.cancel();
     const fell = round.status === 'fell';
@@ -496,25 +541,24 @@ async function main() {
     const tiltY = xm[sim.pelvisBody * 9 + 5]!;
     const lv = current;
     const isLevel = lv.id !== 0;
-    const heading = isLevel ? `Level ${lv.id}` : trialHeading(trial);
+    const heading = isLevel ? `Level ${lv.id}` : 'Free play';
+    const lastInput = inputs[inputs.length - 1];
     const summary: RoundSummary = {
-      trial: isLevel ? lv.id : trial,
       won: fell,
       score: round.impulse,
       seconds: fell && round.fallTick !== null ? round.fallTick / config.sim.policyHz : round.seconds,
+      delay: fell && round.fallTick !== null && lastInput && round.fallTick > lastInput.tick ? (round.fallTick - lastInput.tick) / config.sim.policyHz : undefined,
       items: inputs.map((i) => ({
         kind: kindOf(i),
-        tick: i.tick,
         impulse: costOf(i),
+        touched: force.touched(kindOf(i)),
         direction: directionOf(i),
         force: i.kind === 'push' ? Math.hypot(...i.force) : undefined,
       })),
       fellTo: fell ? (Math.abs(tiltX) >= Math.abs(tiltY) ? (tiltX > 0 ? 'front' : 'back') : tiltY > 0 ? 'left' : 'right') : undefined,
-      lastItem: inputs.length ? kindOf(inputs[inputs.length - 1]!) : undefined,
-      interventionsUsed: inputs.length,
+      maxActions: round.maxActions,
     };
-    const lines = resultLines(summary, new Rng(round.seed ^ (trial * 2654435761)));
-    lastLines = lines;
+    lastLine = resultLine(summary, new Rng(round.seed ^ (trial * 2654435761)));
     lastRecord = recordOf(round, sim);
     videoReady = null;
     setLabel($('video-btn'), 'Save video');
@@ -522,28 +566,12 @@ async function main() {
     $('share-progress').hidden = true;
     $('video-btn').hidden = !(typeof MediaRecorder !== 'undefined' && 'captureStream' in HTMLCanvasElement.prototype);
     $('r-trial').textContent = heading;
-    // numbered observations; the last of the protocol lines is the verdict and is marked
-    const li = (text: string, cls = '') => {
-      const el = document.createElement('li');
-      if (cls) el.className = cls;
-      el.append(Object.assign(document.createElement('span'), { className: 't', textContent: text }));
-      return el;
-    };
-    $('r-line').replaceChildren(...lines.map((l, i) => li(l, i === lines.length - 1 ? 'verdict' : '')));
-    if (challenge) {
-      const mine = round.impulse;
-      const note =
-        !fell ? 'Challenge not beaten. The subject remained upright.'
-        : challenge.target === null ? 'Challenge beaten. The previous subject did not fall.'
-        : mine < challenge.target ? `Challenge beaten by ${(challenge.target - mine).toFixed(1)} N·s.`
-        : mine === challenge.target ? 'Challenge tied. The result is the same to one decimal.'
-        : `Challenge not beaten. ${(mine - challenge.target).toFixed(1)} N·s over.`;
-      $('r-line').append(li(note, 'note'));
-    }
+    $('r-line').textContent = lastLine;
+    const p = scaleOf(round.impulse);
+    const plate = $<HTMLCanvasElement>('r-plate');
+    drawPlate(plate.getContext('2d')!, 0, 0, plate.width, p);
+    plate.setAttribute('aria-label', `A steel plate lit from one corner by ${round.impulse.toFixed(1)} of ${config.fullScale} N·s`);
     $('r-score').textContent = round.impulse.toFixed(1);
-    const outcome = $('r-outcome');
-    outcome.textContent = fell ? 'Subject down' : 'Subject upright';
-    outcome.className = fell ? 'tag down' : 'tag';
     // Free play: best of the fell rounds this session (sessionStorage only). A level: the best of the level, from the progress store.
     const counted = isLevel && store.isUnlocked(lv); // a level reached by a challenge link while it is still locked is practice only
     const rec: ResultSummary | null = counted ? store.recordResult(lv, round.status, round.impulse, round.used) : null;
@@ -559,40 +587,50 @@ async function main() {
       if (isBest) writeBest(round.impulse);
       best = isBest ? round.impulse : prevBest;
     }
-    const bestWhere = isLevel ? 'Best on this level' : 'Best this session';
-    const bestLine = best === null ? `${bestWhere}: none yet.` : `${bestWhere}: ${best.toFixed(1)} N·s.`;
-    const bestBox = $('r-best');
-    bestBox.replaceChildren(
-      Object.assign(document.createElement('span'), { className: 'bk', textContent: `${bestWhere}: ` }),
-      Object.assign(document.createElement('span'), { className: 'bv', textContent: best === null ? 'none yet' : `${best.toFixed(1)} N·s` }),
-    );
-    if (isBest) bestBox.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: 'New best' }));
-
-    // level result: the stars, the distance to par, what opened, and which button leads on
+    // the stars, one line on how the round stands, and which button leads on
     const starsEl = $('r-stars');
-    const rule = $('r-rule');
-    const unlock = $('r-unlock');
     const nextLv = isLevel ? levelById(lv.id + 1) : null;
-    let ruleText = 'Lower is better.';
-    let unlockText = '';
+    const imp = tenth(round.impulse);
+    const facts: string[] = [];
+    if (challenge) {
+      const t = challenge.target;
+      facts.push(
+        !fell ? (t === null ? 'Neither robot fell.' : `Not beaten. The mark is ${t.toFixed(1)} N·s.`)
+        : t === null ? 'You beat the challenge. Theirs never fell.'
+        : imp < tenth(t) ? `You beat the challenge by ${(t - round.impulse).toFixed(1)} N·s.`
+        : imp === tenth(t) ? 'A tie, to one decimal.'
+        : `${(round.impulse - t).toFixed(1)} N·s over the challenge.`,
+      );
+    } else if (isLevel && fell) {
+      if (stars === 3) facts.push(isBest ? 'Your best' : '');
+      else if (stars > 0) facts.push(`${stars + 1} stars: ${lv.par[stars === 2 ? 'three' : 'two']} N·s`);
+    } else if (!isLevel) facts.push(fell && isBest ? 'Your best' : '');
+    if (best !== null && !(fell && isBest)) facts.push(`Best ${best.toFixed(1)} N·s`);
     if (isLevel) {
-      const imp = tenth(round.impulse);
-      ruleText =
-        !fell ? 'No star. The subject remained upright.'
-        : stars === 3 ? (imp === lv.par.three ? 'At par.' : `${(lv.par.three - imp).toFixed(1)} N·s under par.`)
-        : stars === 2 ? `${(imp - lv.par.three).toFixed(1)} N·s over par for 3 stars.`
-        : stars === 1 ? `${(imp - lv.par.two).toFixed(1)} N·s over par for 2 stars.`
-        : 'No star counted.';
-      if (!counted) unlockText = `Level ${lv.id} is still locked. This attempt is not recorded.`;
-      else if (rec && rec.newlyUnlocked.length) {
-        const ch = rec.newChapters.length ? `Chapter ${rec.newChapters[0]} opened. ` : '';
-        unlockText = `${ch}Level ${rec.newlyUnlocked[0]} unlocked.`;
-      } else if (fell && stars > 0 && nextLv && !store.isUnlocked(nextLv)) unlockText = `Level ${nextLv.id} stays locked. ${lockReason(store, nextLv)}.`;
-      else if (fell && stars > 0 && !nextLv && store.completed() === LEVELS.length) unlockText = 'Protocol complete. All twelve levels have a result.';
+      if (!counted) facts.push(`Level ${lv.id} is still locked, so this is practice.`);
+      else if (rec?.newlyUnlocked.length) facts.push(`Level ${rec.newlyUnlocked[0]} is open.`);
+      else if (fell && stars > 0 && nextLv && !store.isUnlocked(nextLv)) facts.push(`Level ${nextLv.id}: ${lockReason(store, nextLv).replace(/^E/, 'e')}.`);
+      else if (fell && stars > 0 && !nextLv && store.completed() === LEVELS.length) facts.push('That was the last level. It fell in all twelve.');
     }
-    rule.textContent = ruleText;
-    unlock.hidden = !unlockText;
-    unlock.textContent = unlockText;
+    const said = facts.filter(Boolean);
+    const ruleText = said.map((f) => (/[.]$/.test(f) ? f : `${f}.`)).join(' '); // everything, for the announcement
+    $('r-rule').textContent = said[0] ?? ''; // on the screen only the one that matters most
+
+    // the force chart: what the simulation measured on the robot, compared with the best round before this one or the round to beat
+    const newtons = forces.map((f) => f.newtons);
+    const peak = peakOf(newtons);
+    const before = readPeak(lv.id);
+    const chart: ChartInput = {
+      newtons,
+      fallTick: round.fallTick,
+      lastTick: lastInput?.tick ?? 0,
+      last: summary.items.at(-1)?.kind ?? 'push',
+      count: inputs.length,
+      compare: challenge && challenge.peak > 0 ? { newtons: challenge.peak, label: 'to beat' } : before !== null ? { newtons: before, label: 'best' } : null,
+    };
+    $('r-chart').hidden = peak === 0;
+    if (peak > 0) $('r-chart-title').textContent = chartTitle(chart);
+    if (isBest && fell && peak > 0 && (counted || !isLevel)) writePeak(lv.id, peak);
     starsEl.hidden = !isLevel;
     starsEl.setAttribute('aria-label', `${stars} of 3 stars`);
     const slots = starsEl.querySelectorAll('.st');
@@ -605,15 +643,11 @@ async function main() {
     const nextOpen = isLevel && counted && fell && stars > 0 && !!nextLv && store.isUnlocked(nextLv);
     const nextBtn = $<HTMLButtonElement>('next');
     nextBtn.hidden = !nextOpen;
-    if (nextLv) setLabel(nextBtn, `Next level`);
     const againBtn = $<HTMLButtonElement>('again');
-    againBtn.classList.toggle('secondary', nextOpen);
-    setLabel(againBtn, isLevel && !fell ? 'Retry' : 'Again');
-    $('levels-btn').hidden = !isLevel;
-    // an odd number of secondary buttons: the last one takes the whole row
-    const sec = Array.from(document.querySelectorAll<HTMLElement>('#result .actions button.secondary')).filter((b) => !b.hidden);
-    sec.forEach((b) => b.classList.remove('wide'));
-    if (sec.length % 2 === 1) sec[sec.length - 1]!.classList.add('wide');
+    againBtn.classList.toggle('quiet', nextOpen); // one ember button on the screen
+    // an odd number of buttons: the first one takes the whole row
+    const btns = Array.from(document.querySelectorAll<HTMLElement>('#result .actions button')).filter((b) => !b.hidden);
+    btns.forEach((b, i) => b.classList.toggle('wide', i === 0 && btns.length % 2 === 1));
     // the resume point: the next level once this one has a star, else this level
     if (isLevel) writeLast(nextOpen ? nextLv!.id : lv.id);
     const resultEl = $('result');
@@ -627,20 +661,18 @@ async function main() {
     $('dock').hidden = true;
     document.body.classList.add('is-result');
     viewer.setLookAhead(false);
+    if (peak > 0) {
+      const plot = $('r-chart-plot');
+      plot.innerHTML = chartSvg(chart, 100, 100); // sizes the box; drawn again at its real size
+      const box = plot.firstElementChild!;
+      const paint = () => (plot.innerHTML = chartSvg(chart, plot.clientWidth, box.clientHeight || plot.clientHeight));
+      paint();
+    }
+    resultEl.scrollTop = 0;
     layout();
-    const list = $('r-line');
-    // a long report scrolls inside the slip: keep the verdict (the last line) in view, and let the keyboard reach the list only when it really scrolls
-    const syncList = () => {
-      list.scrollTop = list.scrollHeight;
-      if (list.scrollHeight > list.clientHeight + 1) list.setAttribute('tabindex', '0');
-      else list.removeAttribute('tabindex');
-    };
-    syncList();
-    setTimeout(() => { layout(); syncList(); }, 240); // measure again once the entrance transition (scale 0.95 to 1) has finished
+    setTimeout(layout, 480); // measure again once the entrance has finished
     // the panel itself is silent; this is the one announcement of the outcome
-    const spoken = Array.from($('r-line').children, (c) => c.textContent).join(' ');
-    const stand = isLevel ? `${stars} of 3 stars. ${ruleText} ${unlockText}` : 'Lower is better.';
-    $('announce').textContent = `${heading}. ${spoken} ${round.impulse.toFixed(1)} newton-seconds used. ${stand} ${bestLine}`;
+    $('announce').textContent = `${heading}. ${round.impulse.toFixed(1)} newton-seconds used. ${lastLine} ${isLevel ? `${stars} of 3 stars. ` : ''}${ruleText}`;
     (nextOpen ? nextBtn : againBtn).focus({ preventScroll: true });
   };
 
@@ -652,7 +684,7 @@ async function main() {
     const box = $<HTMLInputElement>('share-link');
     try {
       if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-        await navigator.share({ title: config.title, text: `Beat my score: ${rec.score.toFixed(1)} N·s`, url });
+        await navigator.share({ title: config.title, text: rec.result === 'fell' ? `Mine fell at ${rec.score.toFixed(1)} N·s. Try with less.` : 'Mine is still standing. Try yours.', url });
         status.textContent = 'Challenge shared.';
         return;
       }
@@ -687,7 +719,8 @@ async function main() {
     const res = await v.exportReplayVideo({
       record: lastRecord,
       sim,
-      caption: { trial: current.id ? `Level ${current.id}` : trialHeading(trial), score: `${round.impulse.toFixed(1)} N·s`, lines: lastLines },
+      caption: { name: current.id ? `level-${current.id}` : 'free-play', score: round.impulse, line: lastLine },
+      pacing: { holdSec: 5 },
       onProgress: (p: number) => {
         status.textContent = `Rendering video. ${Math.round(p * 100)}%`;
         prog.style.setProperty('--p', String(Math.max(0, Math.min(1, p))));
@@ -699,8 +732,8 @@ async function main() {
     $<HTMLButtonElement>('again').disabled = false;
     if (res.ok) {
       videoReady = { blob: res.blob, filename: res.filename };
-      setLabel(btn, 'Save video (ready)');
-      status.textContent = `Video ready, ${(res.blob.size / 1e6).toFixed(1)} MB. Press the button again to save it.`;
+      setLabel(btn, 'Save the video');
+      status.textContent = `Video ready, ${(res.blob.size / 1e6).toFixed(1)} MB. Press again to save it.`;
     } else {
       status.textContent = res.error.code === 'aborted' ? '' : `Video not available. ${res.error.message}`;
     }
@@ -709,7 +742,7 @@ async function main() {
   // Keyboard play: arrows pick direction and level, Enter applies.
   const kbText = () => {
     const lv = describeLevel(item, kb.level);
-    return `${ITEM_LABEL[item]}: direction ${kb.angle}°${lv ? `, ${lv}` : ''}. Arrows adjust, Enter applies.`;
+    return `${ITEM_LABEL[item]}: direction ${kb.angle}°${lv ? `, ${lv}` : ''}. Arrows change it, Enter applies.`;
   };
   const kbShow = () => {
     kb.touched = true;
@@ -730,6 +763,8 @@ async function main() {
   addEventListener('keydown', (e) => {
     // typing in the share-link field, or reading the About panel, is not game input
     if ((e.target as HTMLElement | null)?.tagName === 'INPUT' || aboutPanel.open || levelsPanel.open) return;
+    // any game key on the start screen starts the game (Enter on the button does it by itself)
+    if (waiting && !e.ctrlKey && !e.metaKey && !e.altKey && (/^[1-9]$/.test(e.key) || e.key.startsWith('Arrow'))) begin(true);
     if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key >= '1' && e.key <= '9') {
       const id = ITEM_ORDER[Number(e.key) - 1];
       if (id && round.canUse(id) && !shownResult) selectItem(id);
@@ -757,10 +792,7 @@ async function main() {
         const torso = [sim.data.xpos[3 * id]!, sim.data.xpos[3 * id + 1]!, sim.data.xpos[3 * id + 2]!] as const;
         if (round.schedule(keyboardIntervention(item, kb.angle, kb.level, torso))) {
           aim.clearKeyboard();
-          started = true;
-          $('hint').hidden = true;
-          renderPips();
-          syncBar();
+          acted();
         }
         return;
       }
@@ -772,7 +804,6 @@ async function main() {
     }
   });
 
-  const timeBar = $('time-bar');
   const dt = 1 / config.sim.policyHz;
   /** Longest a frame may spend stepping the sim, in ms. Past it the clock falls behind instead of the page freezing. */
   const STEP_BUDGET_MS = 28;
@@ -780,13 +811,39 @@ async function main() {
   let last = performance.now();
   let busy = false;
   let lastFrame = performance.now();
-  const parBar = $('par-bar');
-  const parM3 = $('par-m3');
-  const parM2 = $('par-m2');
+  /** The number beside the light: the impulse of the intervention that is glowing now. */
+  const forceTag = $('force');
+  const tagBodies = ['pelvis', 'torso_link', 'left_knee_link', 'right_knee_link', 'left_ankle_roll_link', 'right_ankle_roll_link', 'left_wrist_yaw_link', 'right_wrist_yaw_link'].map((n) => sim.model.body(`robot/${n}`).id);
+  const showForceTag = (f: ForceFrame) => {
+    const l = f.lights.at(-1);
+    if (!l || l.ground || l.p < 0.02 || waiting) {
+      forceTag.hidden = true;
+      return;
+    }
+    const w = viewer.lightPosition(l);
+    const at = viewer.worldScreen(w.x, w.y, w.z);
+    forceTag.hidden = false;
+    forceTag.textContent = `${l.impulse.toFixed(1)} N·s`;
+    const wide = forceTag.offsetWidth;
+    // beside the robot at the height of the light, or above the robot where there is no room beside it
+    const pts = tagBodies.map((n) => viewer.bodyScreen(n));
+    const edge = Math.max(...pts.map((q) => q.x)) + 36;
+    const beside = edge + wide < innerWidth - 8;
+    const x = Math.max(8, Math.min(innerWidth - wide - 8, beside ? edge : at.x - wide / 2));
+    const y = Math.max(8, beside ? at.y - 10 : Math.min(...pts.map((q) => q.y)) - 72);
+    forceTag.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    // the result lies above it: only over the free part of the picture
+    const r = $('result');
+    if (shownResult) {
+      const b = r.getBoundingClientRect();
+      if (at.y > b.top - 24 && x + wide > b.left) forceTag.hidden = true;
+    }
+  };
   const frame = async (now: number) => {
     requestAnimationFrame(frame);
     if (aboutPanel.open || levelsPanel.open) {
-      // a dialog is open: the round waits behind it
+      // a dialog is open: the round waits behind it, silently
+      sfx.setMotors(0);
       last = now;
       lastFrame = now;
       return;
@@ -801,9 +858,14 @@ async function main() {
         viewer.push(sim);
         snapPoses();
         const f = extractContactEvents(sim, contacts);
+        const pressed = force.step(round, f);
+        forces.push(pressed);
+        viewer.setForce(pressed);
+        drawn = pressed;
         if (speed <= 1.5) {
           sfx.onEvents(f.events);
           sfx.setSlides(f.slide);
+          sfx.setMotors(round.fallTick === null ? motorLevel() : 0); // after the fall: silence
           // the wind is a force applied by the sim, not a contact: sound it from the applied inputs
           for (; soundedInputs < round.inputs.length; soundedInputs++) {
             const i = round.inputs[soundedInputs]!;
@@ -850,22 +912,18 @@ async function main() {
       const i = Math.max(0, Math.min(Math.floor(pos), history.length - 2));
       viewer.push(framePoses(history[i]!));
       viewer.push(framePoses(history[i + 1]!));
+      drawn = forces[i + 1] ?? NO_FORCE;
+      viewer.setForce(drawn);
       viewer.draw(Math.min(pos - i, 0.999));
     } else viewer.draw(round.finished ? 1 : acc / dt);
     lastFrame = now;
     $('impulse').textContent = round.impulse.toFixed(1);
-    const shownTime = Math.min(round.seconds, round.timeLimit);
-    $('time').textContent = shownTime.toFixed(1);
-    timeBar.style.setProperty('--p', (shownTime / round.timeLimit).toFixed(4));
-    if (current.id !== 0) {
-      // the par meter: the bar is the impulse so far; a star marker greys out once the impulse has passed it
-      const imp = tenth(round.impulse);
-      parBar.style.setProperty('--p', Math.min(1, round.impulse / parScale()).toFixed(4));
-      parM3.classList.toggle('lost', imp > current.par.three);
-      parM2.classList.toggle('lost', imp > current.par.two);
-    }
+    showForceTag(drawn);
     syncBar();
-    if (round.finished && !shownResult) showResult();
+    if (round.finished && !shownResult) {
+      if (waiting) start(); // nobody has started yet: it simply walks on
+      else showResult();
+    }
   };
 
   // fade the loading screen out quickly, then take it away (no fade under reduced motion)
@@ -873,7 +931,7 @@ async function main() {
   if (reduceMotion.matches) loading.remove();
   else {
     loading.classList.add('done');
-    setTimeout(() => loading.remove(), 180);
+    setTimeout(() => loading.remove(), 420);
   }
   // which level the page opens on: a challenge link's level, a #l= link, the level the player left off at, else the first one still open
   const firstOpen = () => LEVELS.find((l) => store.isUnlocked(l) && store.stars(l) === 0) ?? LEVELS[0]!;
@@ -941,7 +999,7 @@ async function main() {
 
 main().catch((e) => {
   const el = document.getElementById('loading');
-  const msg = `ERROR ${e instanceof Error ? e.message : String(e)}`;
+  const msg = `Something went wrong. ${e instanceof Error ? e.message : String(e)}`;
   const stage = document.getElementById('loading-stage');
   if (stage) stage.textContent = msg;
   else if (el) el.textContent = msg;

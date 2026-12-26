@@ -11,7 +11,8 @@ export interface AudioPrefs { readonly mode: MusicMode; readonly muted: boolean 
 
 const KEY_MODE = 'btr.musicMode';
 const KEY_MUTED = 'btr.muted';
-export const DEFAULT_PREFS: AudioPrefs = { mode: 'classical', muted: false };
+/** 'lab' is the quiet room: the robot's steps and motors, and nothing else. */
+export const DEFAULT_PREFS: AudioPrefs = { mode: 'lab', muted: false };
 
 const memory = new Map<string, string>();
 

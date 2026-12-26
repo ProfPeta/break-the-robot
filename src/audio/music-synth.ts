@@ -1,5 +1,5 @@
 /**
- * Synthesized instruments, the shared effects chain and the laboratory ambience. Everything is generated
+ * Synthesized instruments, the shared effects chain and the quiet room. Everything is generated
  * from oscillators and seeded noise, so there is no sample, no recording and no licence to carry. The same
  * code runs on the live AudioContext and on an OfflineAudioContext (tests, trailer), and with seeded noise
  * an offline render is deterministic.
@@ -182,7 +182,7 @@ export class Synth {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Laboratory ambience
+// The quiet room
 // ---------------------------------------------------------------------------------------------------------
 
 function makeNoise(ctx: BaseAudioContext, seconds: number, seed: number): AudioBuffer {
@@ -194,13 +194,13 @@ function makeNoise(ctx: BaseAudioContext, seconds: number, seed: number): AudioB
   return buf;
 }
 
-export interface LabBeds { stop(at: number): void }
+export interface RoomTone { stop(at: number): void }
 
 /**
- * The continuous layers: low room tone, faint HVAC with a slowly moving level, a very quiet grille hiss and
- * a barely audible mains hum. Everything is band-limited noise or sine; `level` scales the whole bed.
+ * A dark, still room: low room tone and a little air that slowly moves. No events, nothing electronic.
+ * Everything is band-limited noise; `level` scales the whole bed.
  */
-export function startLabBeds(ctx: BaseAudioContext, dest: AudioNode, t0: number, level = 1): LabBeds {
+export function startRoomTone(ctx: BaseAudioContext, dest: AudioNode, t0: number, level = 1): RoomTone {
   const noise = makeNoise(ctx, 8, 0x1ab);
   const sources: AudioScheduledSourceNode[] = [];
   const bed = ctx.createGain();
@@ -232,78 +232,11 @@ export function startLabBeds(ctx: BaseAudioContext, dest: AudioNode, t0: number,
   };
 
   layer(0.0, 'lowpass', 150, 0.6, 0.6); // room tone
-  layer(2.7, 'bandpass', 380, 0.6, 0.12, 0.05, 0.35); // HVAC body, slowly breathing
-  layer(5.1, 'bandpass', 1500, 0.5, 0.012, 0.031, 0.5); // grille hiss
-  for (const [hz, gain] of [[100, 0.004], [150, 0.0015]] as const) { // mains hum, 50 Hz grid
-    const o = ctx.createOscillator();
-    o.frequency.value = hz;
-    const g = ctx.createGain();
-    g.gain.value = gain;
-    o.connect(g).connect(bed);
-    o.start(t0);
-    sources.push(o);
-  }
+  layer(2.7, 'bandpass', 380, 0.6, 0.12, 0.05, 0.35); // air, slowly moving
+  layer(5.1, 'bandpass', 1500, 0.5, 0.012, 0.031, 0.5); // a trace of hiss
   return {
     stop(at: number) {
       for (const s of sources) s.stop(at);
     },
   };
-}
-
-export type LabBlipKind = 'beep' | 'chirp' | 'relay';
-export interface LabEvent { t: number; kind: LabBlipKind }
-
-/** Deterministic timeline of distant electronics for one cycle: a sound every 6 to 15 seconds. */
-export function labTimeline(cycleSeconds: number, seed = 0x1ab0): LabEvent[] {
-  const rand = mulberry32(seed);
-  const kinds: LabBlipKind[] = ['beep', 'chirp', 'relay', 'beep', 'chirp'];
-  const events: LabEvent[] = [];
-  let t = 4 + rand() * 4;
-  while (t < cycleSeconds - 2) {
-    events.push({ t, kind: kinds[Math.floor(rand() * kinds.length)]! });
-    t += 6 + rand() * 9;
-  }
-  return events;
-}
-
-/** One soft electronic sound, far away: sine bleeps or a relay tick. Sent through the reverb. */
-export function labBlip(ctx: BaseAudioContext, dest: AudioNode, t: number, kind: LabBlipKind, level = 1): void {
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.value = 2600;
-  const out = ctx.createGain();
-  out.gain.value = level;
-  lp.connect(out).connect(dest);
-  const tone = (at: number, hz: number, len: number, amp: number) => {
-    const o = ctx.createOscillator();
-    o.frequency.value = hz;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0, at);
-    g.gain.linearRampToValueAtTime(amp, at + 0.008);
-    g.gain.setTargetAtTime(0, at + 0.008, len / 4);
-    o.connect(g).connect(lp);
-    o.start(at);
-    o.stop(at + len * 2 + 0.05);
-  };
-  if (kind === 'beep') {
-    tone(t, 1760, 0.09, 0.05);
-    tone(t + 0.16, 1318.5, 0.12, 0.04);
-  } else if (kind === 'chirp') {
-    tone(t, 880, 0.05, 0.035);
-    tone(t + 0.07, 1174.7, 0.05, 0.035);
-    tone(t + 0.14, 1568, 0.07, 0.035);
-  } else {
-    const s = ctx.createBufferSource();
-    s.buffer = makeNoise(ctx, 0.03, 0x7e1a);
-    const bp = ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.value = 2400;
-    bp.Q.value = 1.2;
-    const g = ctx.createGain();
-    g.gain.setValueAtTime(0.5, t);
-    g.gain.setTargetAtTime(0, t + 0.002, 0.004);
-    s.connect(bp).connect(g).connect(lp);
-    s.start(t);
-    s.stop(t + 0.03);
-  }
 }

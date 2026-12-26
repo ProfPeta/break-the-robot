@@ -1,6 +1,6 @@
 /**
  * The one shared Web Audio context and its three gain buses. Everything that makes sound plugs into
- * `sfx` (contact effects) or `music` (music and lab ambience); `master` carries the mute.
+ * `sfx` (contact effects) or `music` (music and the quiet room); `master` carries the mute.
  * Browsers (iOS above all) only start audio inside a user gesture, so call `unlockAudio()` from a
  * pointerdown/keydown handler. Before that, `audio()` still works but nothing is audible.
  */

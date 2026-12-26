@@ -159,7 +159,7 @@ describe('level deep links', () => {
 });
 
 describe('levelFacts', () => {
-  it('describes every level in short deadpan phrases', () => {
+  it('describes every level in short phrases', () => {
     for (const l of [FREE_PLAY, ...LEVELS]) {
       const f = levelFacts(l);
       expect(f.length).toBeGreaterThanOrEqual(3);
@@ -167,13 +167,13 @@ describe('levelFacts', () => {
         expect(x).not.toMatch(/!/);
         expect(x.length).toBeLessThanOrEqual(40);
       }
-      expect(f[0]).toMatch(/^\d interventions?$/);
+      expect(f[0]).toMatch(/^\d (try|tries)$/);
       expect(f).toContain(`${l.seconds} s`);
     }
-    expect(levelFacts(levelById(3)!)).toEqual(['3 interventions', 'Wind gust only', '20 s']);
-    expect(levelFacts(levelById(9)!)).toContain('Subject stands still');
+    expect(levelFacts(levelById(3)!)).toEqual(['3 tries', 'Wind gust only', '20 s']);
+    expect(levelFacts(levelById(9)!)).toContain('It stands still');
     expect(levelFacts(levelById(4)!)).toContain('Slippery floor');
-    expect(levelFacts(levelById(10)!)[0]).toBe('1 intervention');
+    expect(levelFacts(levelById(10)!)[0]).toBe('1 try');
     expect(levelFacts(levelById(8)!)).toContain('Thrown objects only');
     expect(levelFacts(levelById(6)!)).toContain('No pushing');
   });

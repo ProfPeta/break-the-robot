@@ -9,10 +9,11 @@
  * the arrow on screen is the effect on screen. The geometry is in aimMath.ts and is unit tested.
  */
 import { config } from '../config';
+import { pressureColor, scaleOf } from '../render/pressure';
 import type { Viewer } from '../render/viewer';
 import type { Sim } from '../sim/sim';
 import { strength01, pickBone, screenDirAt, worldDirAt, type Bone, type Projector, type Pt, type V3 } from './aimMath';
-import { ITEM_GESTURE, ITEM_LABEL, placeOf, pushOf, throwOf, throwPath, throwTime, vacuumOf, windOf, type ItemId } from './items';
+import { ITEM_GESTURE, placeOf, pushOf, throwOf, throwPath, throwTime, vacuumOf, windOf, type ItemId } from './items';
 import { keyboardIntervention } from './keyboard';
 import type { NewIntervention } from './round';
 
@@ -52,8 +53,8 @@ interface Press {
 
 /** Everything the overlay shows at one moment. */
 interface Frame {
-  /** Arrow: tail on screen, vector (already capped), strength 0..1. */
-  arrow?: { a: Pt; v: Pt; k: number; dim: boolean };
+  /** Line: tail on screen, vector (already capped), strength 0..1, and the impulse it will deliver on the pressure scale. */
+  arrow?: { a: Pt; v: Pt; k: number; p: number; dim: boolean };
   /** Ring under a throw's arrival point, or a vacuum's start. */
   ring?: Pt;
   /** Marker for banana and ice. */
@@ -86,16 +87,20 @@ const el = <K extends keyof SVGElementTagNameMap>(tag: K, cls: string): SVGEleme
   return e;
 };
 const len = (v: Pt) => Math.sqrt(v.x * v.x + v.y * v.y);
-const TEXT_STYLE = 'font-weight:700;font-size:15px;font-family:inherit;fill:#0a0a0a;stroke:#fff;stroke-width:4px;paint-order:stroke;stroke-linejoin:round;text-anchor:middle;pointer-events:none';
+/** The value at the end of the line: what this intervention will cost. */
+const costLabel = (item: ItemId) => `${config.items[item as Exclude<ItemId, 'push'>].cost} N·s`;
+const { black: BLACK, white: WHITE } = config.colors;
+const TEXT_STYLE = `font-weight:500;font-size:20px;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;font-family:inherit;fill:${WHITE};stroke:${BLACK};stroke-width:5px;paint-order:stroke;stroke-linejoin:round;text-anchor:middle;pointer-events:none`;
 
 export class Aim {
   private readonly svg: SVGSVGElement;
   private readonly arrow = el('g', 'aim-arrow');
   private readonly lineBack = el('line', 'aim-back');
   private readonly line = el('line', 'aim-line');
-  private readonly headBack = el('polygon', 'aim-head-back');
-  private readonly head = el('polygon', 'aim-head');
-  private readonly dot = el('circle', 'aim-dot');
+  /** The force it will deliver: the pressure scale from almost nothing up to that force. */
+  private readonly hue = el('line', 'aim-hue');
+  private readonly ramp = el('linearGradient', 'aim-ramp');
+  private readonly head = el('path', 'aim-head');
   private readonly mark = el('g', 'aim-mark');
   private readonly ring = el('g', 'aim-ring');
   private readonly pathBack = el('path', 'aim-path-back');
@@ -139,13 +144,12 @@ export class Aim {
     this.svg = document.createElementNS(SVG, 'svg');
     this.svg.setAttribute('class', 'aim');
     this.svg.setAttribute('aria-hidden', 'true');
-    this.dot.setAttribute('r', '7');
-    // a marker for tap-floor items: a ring with a cross-hair, yellow with a black outline
+    // a marker for tap-floor items: a ring with a cross-hair
     this.mark.append(...this.makeRing(true));
     // the target of a throw (or the start of the vacuum): a ring without the cross-hair arms sticking out
     this.ring.append(...this.makeRing(false));
-    // the flight of a throw: dots, black behind yellow
-    for (const [p, w, c] of [[this.pathBack, 9, '#0a0a0a'], [this.pathLine, 5, '#FFD100']] as const) {
+    // the flight of a throw: small dots
+    for (const [p, w, c] of [[this.pathBack, 6, BLACK], [this.pathLine, 2.5, WHITE]] as const) {
       p.setAttribute('fill', 'none');
       p.setAttribute('stroke', c);
       p.setAttribute('stroke-width', String(w));
@@ -153,8 +157,20 @@ export class Aim {
       p.setAttribute('stroke-dasharray', '0.1 11');
     }
     this.label.setAttribute('style', TEXT_STYLE);
-    this.note.setAttribute('style', TEXT_STYLE.replace('font-size:15px', 'font-size:17px'));
-    this.arrow.append(this.lineBack, this.line, this.headBack, this.head, this.dot);
+    this.note.setAttribute('style', TEXT_STYLE.replace('font-size:20px', 'font-size:17px'));
+    // a thin white line, dark at its edges so it reads on the metal, colored inside by the force
+    this.ramp.setAttribute('id', 'aim-ramp');
+    this.ramp.setAttribute('gradientUnits', 'userSpaceOnUse');
+    for (let i = 0; i <= 8; i++) this.ramp.append(document.createElementNS(SVG, 'stop'));
+    const defs = document.createElementNS(SVG, 'defs');
+    defs.append(this.ramp);
+    this.head.setAttribute('fill', 'none');
+    for (const [e, w, c] of [[this.lineBack, 11, BLACK], [this.hue, 8, 'url(#aim-ramp)'], [this.line, 2, WHITE], [this.head, 2, WHITE]] as const) {
+      e.setAttribute('stroke', c);
+      e.setAttribute('stroke-width', String(w));
+      e.setAttribute('stroke-linecap', e === this.head ? 'round' : 'butt');
+    }
+    this.arrow.append(defs, this.lineBack, this.hue, this.line, this.head);
     this.svg.append(this.pathBack, this.pathLine, this.ring, this.mark, this.arrow, this.label, this.note);
     host.appendChild(this.svg);
     this.hide();
@@ -180,11 +196,18 @@ export class Aim {
   private makeRing(cross: boolean): SVGElement[] {
     const back = el('circle', 'mark-back');
     const ring = el('circle', 'mark-ring');
-    for (const c of [back, ring]) c.setAttribute('r', '18');
+    for (const [c, w, col] of [[back, 5, BLACK], [ring, 1.5, WHITE]] as const) {
+      c.setAttribute('r', '18');
+      c.setAttribute('fill', 'none');
+      c.setAttribute('stroke', col);
+      c.setAttribute('stroke-width', String(w));
+    }
     const out: SVGElement[] = [back];
     if (cross) {
       const x = el('path', 'mark-cross');
-      x.setAttribute('d', 'M -26 0 H 26 M 0 -26 V 26');
+      x.setAttribute('d', 'M -26 0 H -10 M 10 0 H 26 M 0 -26 V -10 M 0 10 V 26');
+      x.setAttribute('stroke', WHITE);
+      x.setAttribute('stroke-width', '1.5');
       out.push(x);
     }
     out.push(ring);
@@ -412,7 +435,7 @@ export class Aim {
     if (p.gesture === 'tap-floor') {
       const g = this.viewer.screenToGround(at.x, at.y, 0);
       if (!g) return { iv: null, marker: at, note: 'Tap the floor', noteAt: at };
-      return { iv: placeOf(p.item as 'banana' | 'ice', g.x, g.y, 0), marker: at };
+      return { iv: placeOf(p.item as 'banana' | 'ice', g.x, g.y, 0), marker: at, label: costLabel(p.item) };
     }
     const v: Pt = { x: at.x - p.x, y: at.y - p.y };
     const px = len(v);
@@ -427,10 +450,10 @@ export class Aim {
     const A2: V3 = [A[0] + lead[0] * T, A[1] + lead[1] * T, A[2]];
     const tail = this.screenOf(p.gesture === 'drag-aim' ? A2 : A);
     const capped = px > full ? { x: (v.x / px) * full, y: (v.y / px) * full } : v;
-    const arrow = { a: tail, v: capped, k, dim: short };
+    const arrow = { a: tail, v: capped, k, p: scaleOf(p.item === 'push' ? this.pushImpulse(k) : config.items[p.item].cost), dim: short };
     const base: Frame = { iv: null, arrow, ring: p.gesture === 'drag-floor' || p.gesture === 'drag-aim' ? tail : undefined };
     if (p.gesture === 'drag-body') base.label = short ? undefined : `${this.pushImpulse(k).toFixed(1)} N·s${k >= 1 ? ' max' : ''}`;
-    else base.label = short ? undefined : ITEM_LABEL[p.item];
+    else base.label = short ? undefined : costLabel(p.item);
     if (short) return { ...base, note: 'Drag farther', noteAt: { x: tail.x, y: tail.y - 34 } };
     const dir = worldDirAt(this.proj, p.gesture === 'drag-aim' ? A2 : A, v);
     if (!dir) return { ...base, note: 'Drag somewhere else', noteAt: { x: tail.x, y: tail.y - 34 } };
@@ -466,7 +489,7 @@ export class Aim {
     const full = this.fullPx;
     const arrowAt = (w: V3, dir: readonly [number, number], k: number): Frame['arrow'] => {
       const s = screenDirAt(this.proj, w, dir);
-      return s ? { a: this.screenOf(w), v: { x: s.x * full * Math.max(0.25, k), y: s.y * full * Math.max(0.25, k) }, k, dim: false } : undefined;
+      return s ? { a: this.screenOf(w), v: { x: s.x * full * Math.max(0.25, k), y: s.y * full * Math.max(0.25, k) }, k, p: scaleOf(iv.kind === 'push' ? this.pushImpulse(k) : config.items[kb.item as Exclude<ItemId, 'push'>].cost), dim: false } : undefined;
     };
     switch (iv.kind) {
       case 'push': {
@@ -475,18 +498,18 @@ export class Aim {
         return { iv, arrow: arrowAt(w, [iv.force[0] / F, iv.force[1] / F], kb.level), label: `${this.pushImpulse(kb.level).toFixed(1)} N·s${kb.level >= 1 ? ' max' : ''}` };
       }
       case 'wind':
-        return { iv, arrow: arrowAt(torso, iv.dir, 0.7), label: ITEM_LABEL.wind };
+        return { iv, arrow: arrowAt(torso, iv.dir, 0.7), label: costLabel('wind') };
       case 'place':
-        return { iv, marker: this.screenOf([iv.x, iv.y, 0]), label: ITEM_LABEL[iv.item] };
+        return { iv, marker: this.screenOf([iv.x, iv.y, 0]), label: costLabel(iv.item) };
       case 'vacuum': {
         const w: V3 = [iv.x, iv.y, 0];
-        return { iv, ring: this.screenOf(w), arrow: arrowAt(w, iv.heading, 0.7), label: ITEM_LABEL.vacuum };
+        return { iv, ring: this.screenOf(w), arrow: arrowAt(w, iv.heading, 0.7), label: costLabel('vacuum') };
       }
       case 'throw': {
         const path = throwPath(iv).map((w) => this.screenOf(w));
         const end = throwPath(iv).at(-1)!;
         const h = Math.sqrt(iv.vel[0] ** 2 + iv.vel[1] ** 2);
-        return { iv, path, ring: this.screenOf(end), arrow: arrowAt(end, [iv.vel[0] / h, iv.vel[1] / h], 0.5), label: ITEM_LABEL[iv.item] };
+        return { iv, path, ring: this.screenOf(end), arrow: arrowAt(end, [iv.vel[0] / h, iv.vel[1] / h], 0.5), label: costLabel(iv.item) };
       }
     }
   }
@@ -552,11 +575,9 @@ export class Aim {
     show(this.label, !!f.label && !!labelAt);
     if (f.label && labelAt) {
       this.label.textContent = f.label;
-      const u = f.arrow ? len(f.arrow.v) || 1 : 1;
-      // past the tip, clear of the head: half the text's own width along the way the arrow points
-      const w = this.label.getComputedTextLength?.() ?? 60;
-      const off = f.arrow ? { x: (f.arrow.v.x / u) * (24 + w / 2), y: (f.arrow.v.y / u) * 24 } : { x: 0, y: -32 };
-      this.place(this.label, { x: labelAt.x + off.x, y: labelAt.y + off.y + 5 });
+      // above the end of the line, or below it when the line points down: never on the line itself
+      const down = !!f.arrow && f.arrow.v.y > Math.abs(f.arrow.v.x) * 0.5;
+      this.place(this.label, { x: labelAt.x, y: labelAt.y + (down ? 34 : f.arrow ? -16 : -32) });
     }
     show(this.note, !!f.note);
     if (f.note) {
@@ -580,23 +601,25 @@ export class Aim {
     const uy = l > 0 ? a.v.y / l : 0;
     const ex = a.a.x + a.v.x;
     const ey = a.a.y + a.v.y;
-    // the shaft stops inside the head, so the black outline does not poke out of the tip
-    const headLen = Math.min(26, l);
-    const bx = ex - ux * headLen * 0.6;
-    const by = ey - uy * headLen * 0.6;
-    for (const e of [this.lineBack, this.line]) {
+    for (const e of [this.lineBack, this.hue, this.line]) {
       e.setAttribute('x1', String(a.a.x));
       e.setAttribute('y1', String(a.a.y));
-      e.setAttribute('x2', String(bx));
-      e.setAttribute('y2', String(by));
+      e.setAttribute('x2', String(ex));
+      e.setAttribute('y2', String(ey));
     }
-    const hw = headLen * 0.55;
-    const pts = `${ex},${ey} ${ex - ux * headLen - uy * hw},${ey - uy * headLen + ux * hw} ${ex - ux * headLen + uy * hw},${ey - uy * headLen - ux * hw}`;
-    this.head.setAttribute('points', pts);
-    this.headBack.setAttribute('points', pts);
-    this.dot.setAttribute('cx', String(a.a.x));
-    this.dot.setAttribute('cy', String(a.a.y));
+    this.ramp.setAttribute('x1', String(a.a.x));
+    this.ramp.setAttribute('y1', String(a.a.y));
+    this.ramp.setAttribute('x2', String(ex));
+    this.ramp.setAttribute('y2', String(ey));
+    const stops = this.ramp.children;
+    for (let i = 0; i < stops.length; i++) {
+      const t = i / (stops.length - 1);
+      stops[i]!.setAttribute('offset', String(t));
+      stops[i]!.setAttribute('stop-color', pressureColor(a.p * t));
+    }
+    const h = Math.min(12, l);
+    const q = (s: number) => `${ex - ux * h - uy * h * 0.6 * s} ${ey - uy * h + ux * h * 0.6 * s}`;
+    this.head.setAttribute('d', `M ${q(1)} L ${ex} ${ey} L ${q(-1)}`);
     this.arrow.style.opacity = a.dim ? '0.4' : '1';
-    this.svg.style.setProperty('--k', String(a.k));
   }
 }

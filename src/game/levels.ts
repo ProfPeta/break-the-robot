@@ -62,7 +62,7 @@ export interface Level {
 export interface Chapter {
   id: number;
   title: string;
-  /** One deadpan line. */
+  /** One calm line. */
   brief: string;
   /** Total stars needed before the first level of the chapter opens. */
   minStars: number;
@@ -82,7 +82,7 @@ export const FREE_PLAY: Level = {
   id: 0,
   chapter: 0,
   title: 'Free play',
-  brief: 'No protocol. Any item, three interventions, twenty seconds.',
+  brief: 'Use anything.',
   seed: 0,
   command: [0.6, 0, 0],
   friction: 1,
@@ -94,83 +94,83 @@ export const FREE_PLAY: Level = {
 };
 
 export const CHAPTERS: readonly Chapter[] = [
-  { id: 1, title: 'Calibration', brief: 'Establish the baseline. The subject walks normally.', minStars: 0, levels: [1, 2, 3] },
-  { id: 2, title: 'Surfaces', brief: 'The environment is adjusted. The subject is not consulted.', minStars: 4, levels: [4, 5, 6] },
-  { id: 3, title: 'Procedure', brief: 'Fewer interventions, fewer tools, unusual gaits.', minStars: 10, levels: [7, 8, 9] },
-  { id: 4, title: 'Review', brief: 'Final assessment. Resources are limited.', minStars: 17, levels: [10, 11, 12] },
+  { id: 1, title: 'Walking', brief: 'It walks normally.', minStars: 0, levels: [1, 2, 3] },
+  { id: 2, title: 'Ground', brief: 'We changed the ground.', minStars: 4, levels: [4, 5, 6] },
+  { id: 3, title: 'Balance', brief: 'It moves differently.', minStars: 10, levels: [7, 8, 9] },
+  { id: 4, title: 'One try', brief: 'Think first.', minStars: 17, levels: [10, 11, 12] },
 ];
 
 /** The 12 levels, in play order. `par` values come from scripts/balance-levels.ts (see LEVELS.md). */
 export const LEVELS: readonly Level[] = [
   {
-    id: 1, chapter: 1, title: 'First contact',
-    brief: 'Subject walks at a normal pace. Any method is permitted.',
+    id: 1, chapter: 1, title: 'First steps',
+    brief: 'Use anything.',
     seed: 101, command: [0.6, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 3, seconds: 20,
     par: { two: 32.0, three: 16.0 }, unlock: gate(null),
   },
   {
-    id: 2, chapter: 1, title: 'Direct contact',
-    brief: 'Only pushes are available. Aim before applying force.',
+    id: 2, chapter: 1, title: 'Bare hands',
+    brief: 'Pushes only.',
     seed: 102, command: [0.6, 0, 0], friction: 1, items: ['push'], maxActions: 3, seconds: 20,
     par: { two: 60.0, three: 30.0 }, unlock: gate(1),
   },
   {
-    id: 3, chapter: 1, title: 'Weather event',
-    brief: 'Only wind is available. The subject weighs 35 kg.',
+    id: 3, chapter: 1, title: 'Weather',
+    brief: 'Only the wind.',
     seed: 103, command: [0.6, 0, 0], friction: 1, items: ['wind'], maxActions: 3, seconds: 20,
     par: { two: 40.0, three: 20.0 }, unlock: gate(2),
   },
   {
     id: 4, chapter: 2, title: 'Polished floor',
-    brief: 'The floor has been polished. The subject has not been informed.',
+    brief: 'Slippery floor.',
     seed: 104, command: [0.6, 0, 0], friction: 0.5, items: ALL_ITEMS, maxActions: 3, seconds: 20,
     par: { two: 28.0, three: 14.0 }, unlock: gate(3, 4),
   },
   {
-    id: 5, chapter: 2, title: 'Brisk pace',
-    brief: 'Subject walks at 0.9 m/s. Timing is now relevant.',
+    id: 5, chapter: 2, title: 'In a hurry',
+    brief: 'It walks faster.',
     seed: 105, command: [0.9, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 3, seconds: 20,
     par: { two: 32.0, three: 16.0 }, unlock: gate(4),
   },
   {
     id: 6, chapter: 2, title: 'Hands off',
-    brief: 'Direct contact is not permitted. Use the equipment.',
+    brief: 'No pushing.',
     seed: 106, command: [0.6, 0, 0], friction: 1, items: NO_PUSH, maxActions: 3, seconds: 20,
     par: { two: 36.0, three: 18.0 }, unlock: gate(5),
   },
   {
-    id: 7, chapter: 3, title: 'Lateral movement',
-    brief: 'Subject moves sideways. Two interventions are authorised.',
+    id: 7, chapter: 3, title: 'Sideways',
+    brief: 'It walks sideways.',
     seed: 107, command: [0, 0.4, 0], friction: 1, items: ALL_ITEMS, maxActions: 2, seconds: 20,
     par: { two: 32.0, three: 16.0 }, unlock: gate(6, 10),
   },
   {
-    id: 8, chapter: 3, title: 'Circular course',
-    brief: 'Subject walks in a circle. Thrown objects only.',
+    id: 8, chapter: 3, title: 'In circles',
+    brief: 'Throw things at it.',
     seed: 108, command: [0.3, 0, 0.6], friction: 1, items: THROWN, maxActions: 3, seconds: 20,
     par: { two: 32.0, three: 16.0 }, unlock: gate(7),
   },
   {
-    id: 9, chapter: 3, title: 'Stationary subject',
-    brief: 'Subject is not walking. This is not easier.',
+    id: 9, chapter: 3, title: 'Standing still',
+    brief: 'It stands still.',
     seed: 109, command: [0, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 2, seconds: 20,
     par: { two: 40.0, three: 20.0 }, unlock: gate(8),
   },
   {
-    id: 10, chapter: 4, title: 'Single attempt',
-    brief: 'One intervention. Nothing is retried.',
+    id: 10, chapter: 4, title: 'One chance',
+    brief: 'You have one try.',
     seed: 110, command: [0.6, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 1, seconds: 20,
     par: { two: 20.0, three: 14.0 }, unlock: gate(9, 17),
   },
   {
     id: 11, chapter: 4, title: 'Wet floor',
-    brief: 'Slippery floor, brisk pace, ten seconds, two interventions.',
+    brief: 'Slippery floor, ten seconds.',
     seed: 111, command: [0.8, 0, 0], friction: 0.5, items: NO_PUSH, maxActions: 2, seconds: 10,
     par: { two: 32.0, three: 16.0 }, unlock: gate(10),
   },
   {
-    id: 12, chapter: 4, title: 'Final assessment',
-    brief: 'One intervention, ten seconds. No contact, no vacuum, no pan.',
+    id: 12, chapter: 4, title: 'Last question',
+    brief: 'One try, ten seconds.',
     seed: 112, command: [0.6, 0, 0], friction: 1, items: NO_CHEAP, maxActions: 1, seconds: 10,
     par: { two: 20.0, three: 16.0 }, unlock: gate(11),
   },
@@ -210,10 +210,10 @@ export function starsFor(level: Level, status: Status, impulse: number, actionsU
   return 1;
 }
 
-/** The rules of a level as short phrases for a card or a briefing ("2 interventions", "Thrown objects only", "10 s", "Slippery floor"). */
+/** The rules of a level as short phrases for a card or a briefing ("2 tries", "Thrown objects only", "10 s", "Slippery floor"). */
 export function levelFacts(level: Level): string[] {
   const out: string[] = [];
-  out.push(`${level.maxActions} ${level.maxActions === 1 ? 'intervention' : 'interventions'}`);
+  out.push(`${level.maxActions} ${level.maxActions === 1 ? 'try' : 'tries'}`);
   const names = level.items;
   const has = (...ids: ItemId[]) => ids.every((i) => names.includes(i));
   if (names.length === ALL_ITEMS.length) out.push('All items');
@@ -228,9 +228,9 @@ export function levelFacts(level: Level): string[] {
   out.push(`${level.seconds} s`);
   if (level.friction < 1) out.push('Slippery floor');
   const [vx, vy, wz] = level.command;
-  if (vx === 0 && vy === 0 && wz === 0) out.push('Subject stands still');
-  else if (vy !== 0) out.push('Subject walks sideways');
-  else if (wz !== 0) out.push('Subject walks in a circle');
+  if (vx === 0 && vy === 0 && wz === 0) out.push('It stands still');
+  else if (vy !== 0) out.push('It walks sideways');
+  else if (wz !== 0) out.push('It walks in a circle');
   else if (vx > 0.7) out.push('Fast walker');
   return out;
 }

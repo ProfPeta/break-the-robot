@@ -11,7 +11,9 @@
  * A voice limit keeps mobile CPUs fine: when it is full a quieter new sound is dropped, or the
  * quietest running voice is faded out over a few ms (never cut, so no click).
  *
- * Loop sounds (slide, drag, squeak, vacuum motor) are driven by `setSlide(s)` and only exist while
+ * The props sound like what they are made of here: steel, and one dense black ball.
+ *
+ * Loop sounds (slides, the vacuum's motor, the robot's own motors) are driven by `setSlide(s)` and `setMotors`, and only exist while
  * their level is above zero.
  */
 import { audio } from './context';
@@ -35,7 +37,7 @@ export interface Sfx {
   onEvents(events: readonly ContactEvent[], when?: number): void;
   /** One event. */
   play(e: ContactEvent, when?: number): void;
-  /** A soft rubber foot on the hard lab floor. `speed` is the closing speed in m/s. */
+  /** A soft rubber foot on the hard floor. `speed` is the closing speed in m/s. */
   footstep(force: number, speed?: number, side?: 'left' | 'right', when?: number): void;
   /** A wind gust: filtered noise, scaled by the peak force in N, lasting `seconds`. */
   wind(peakForce: number, seconds: number, when?: number): void;
@@ -43,6 +45,8 @@ export interface Sfx {
   setSlide(level: number, kind?: SlideKind): void;
   /** Set all continuous levels at once, from `ContactFrame.slide`. */
   setSlides(levels: Readonly<Partial<SlideLevels>>): void;
+  /** The robot's joint motors, 0..1 (how fast its joints move). 0: silent. */
+  setMotors(level: number): void;
   /** Fade everything out (new round, mute). */
   stopAll(): void;
   /** Number of one-shot voices currently scheduled or sounding. */
@@ -110,8 +114,9 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
   let white: AudioBuffer | null = null;
   let pink: AudioBuffer | null = null;
   const voices: Voice[] = [];
-  const loops = new Map<SlideKind, Loop>();
-  const wanted: Record<SlideKind, number> = { drag: 0, ice: 0, banana: 0, scrape: 0, vacuum: 0 };
+  type LoopKind = SlideKind | 'motors';
+  const loops = new Map<LoopKind, Loop>();
+  const wanted: Record<LoopKind, number> = { drag: 0, ice: 0, banana: 0, scrape: 0, vacuum: 0, motors: 0 };
 
   function setup(): BaseAudioContext {
     if (ctx) return ctx;
@@ -322,12 +327,12 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
     tone(v, t, { f0: 190, f1: 110, glide: 0.02, gain: 0.35, tau: 0.03 });
   }
 
-  /** Rubber ball: a hollow thud plus a short pitched boing. `floor`: duller, lower, less boing. */
+  /** Ball: dense and heavy, a dull short thud with no bounce in its voice. `floor`: lower. */
   function ball(v: Voice, t: number, l: number, floor: boolean): void {
-    const base = rnd(300, 380) * (floor ? 0.7 : 1) * (1 + 0.15 * l);
-    tone(v, t, { f0: base * 1.7, f1: base, glide: 0.03, gain: 0.8, attack: 0.002, tau: 0.09 + 0.12 * l, vib: { hz: rnd(15, 22), depth: floor ? 0.025 : 0.06, tau: 0.12 } });
-    tone(v, t, { f0: base * 0.5, f1: base * 0.35, glide: 0.05, gain: 0.9, attack: 0.003, tau: 0.05 });
-    noise(v, t, { pink: true, filters: [{ type: 'lowpass', f: 1500 + 1500 * l }], gain: 0.5, attack: 0.001, tau: 0.014 });
+    const base = rnd(118, 140) * (floor ? 0.8 : 1) * (1 + 0.15 * l);
+    tone(v, t, { f0: base * 1.9, f1: base * 0.6, glide: 0.03, gain: 1, attack: 0.002, tau: 0.05 + 0.06 * l });
+    tone(v, t, { f0: base * 3.1, f1: base * 1.8, glide: 0.02, gain: 0.35, attack: 0.002, tau: 0.02 });
+    noise(v, t, { pink: true, filters: [{ type: 'lowpass', f: 900 + 1500 * l }], gain: 0.6, attack: 0.0012, tau: 0.016 + 0.01 * l });
   }
 
   /** Frying pan: a ringing metal plate (inharmonic partials with a faint beat) plus a dull knock. */
@@ -341,37 +346,34 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
     tone(v, t, { f0: 170, f1: 95, glide: 0.025, gain: 0.55, tau: 0.04 });
   }
 
-  /** Cake: a soft wet splat: swept noise, a squash, and a few bubbles. */
+  /** Cake: a heavy block of steel. A thick, short clank with a low knock under it. */
   function cake(v: Voice, t: number, l: number, floor: boolean): void {
-    noise(v, t, { pink: true, filters: [{ type: 'bandpass', f: 1100, f1: 260, glide: 0.045, q: 1.2 }], gain: 1, attack: 0.003, tau: 0.05 + 0.05 * l });
-    tone(v, t, { f0: floor ? 120 : 140, f1: 55, glide: 0.04, gain: 0.5, attack: 0.003, tau: 0.06 });
-    const bubbles = 2 + Math.floor(l * 4);
-    for (let i = 0; i < bubbles; i++) {
-      const bt = t + rnd(0.02, 0.2);
-      const f = rnd(350, 900);
-      tone(v, bt, { f0: f, f1: f * 1.4, glide: 0.012, gain: rnd(0.1, 0.25), attack: 0.002, tau: 0.012 });
-    }
+    modal(v, t, { base: rnd(250, 300) * (floor ? 0.88 : 1), ratios: [1, 1.58, 2.76, 4.1, 5.4], amps: [1, 0.75, 0.5, 0.3, 0.18], tau: 0.05 + 0.09 * l, gain: 0.36, detune: 0.005 });
+    tone(v, t, { f0: 130, f1: 62, glide: 0.035, gain: 0.8, attack: 0.002, tau: 0.05 });
+    noise(v, t, { filters: [{ type: 'bandpass', f: 1500, q: 0.8 }], gain: 0.5, attack: 0.0008, tau: 0.008 });
   }
 
-  /** Fish: a sharp wet slap, a meaty thump and a squelch. */
+  /** Fish: a slim steel bar. A clear ring, then the tail rattles once. */
   function fish(v: Voice, t: number, l: number, floor: boolean): void {
-    noise(v, t, { filters: [{ type: 'bandpass', f: floor ? 1500 : 1900, q: 0.9 }], gain: 1, attack: 0.0008, tau: 0.011 + 0.006 * l });
-    noise(v, t + 0.024, { pink: true, filters: [{ type: 'bandpass', f: 1100, q: 1.5 }], gain: 0.5, attack: 0.001, tau: 0.02 });
-    tone(v, t, { f0: 160, f1: 75, glide: 0.03, gain: 0.7, attack: 0.002, tau: 0.035 });
-    for (let i = 0; i < 2; i++) tone(v, t + 0.03 + i * 0.035, { f0: rnd(450, 650), f1: 240, glide: 0.015, gain: 0.14, attack: 0.002, tau: 0.02 });
+    const base = rnd(760, 900) * (floor ? 0.9 : 1);
+    modal(v, t, { base, ratios: [1, 2.76, 5.4], amps: [1, 0.55, 0.25], tau: 0.07 + 0.16 * l, gain: 0.42, detune: 0.003 });
+    noise(v, t, { filters: [{ type: 'bandpass', f: floor ? 2100 : 2600, q: 0.9 }], gain: 0.6, attack: 0.0008, tau: 0.006 + 0.004 * l });
+    tone(v, t, { f0: 180, f1: 90, glide: 0.03, gain: 0.5, attack: 0.002, tau: 0.03 });
+    modal(v, t + 0.055, { base: base * 1.31, ratios: [1, 2.4], amps: [1, 0.4], tau: 0.03, gain: 0.12 });
   }
 
-  /** Robot vacuum cleaner bumped: a hollow plastic clunk. */
+  /** Robot vacuum cleaner bumped: a hollow steel lid. */
   function vacuumBump(v: Voice, t: number, l: number): void {
-    modal(v, t, { base: rnd(270, 340), ratios: [1, 1.8, 2.9, 4.2], amps: [1, 0.6, 0.35, 0.2], tau: 0.05, gain: 0.45 });
+    modal(v, t, { base: rnd(270, 340), ratios: [1, 1.8, 2.9, 4.2], amps: [1, 0.6, 0.35, 0.2], tau: 0.07, gain: 0.45, detune: 0.006 });
     noise(v, t, { pink: true, filters: [{ type: 'lowpass', f: 800 + 600 * l }], gain: 0.6, attack: 0.001, tau: 0.02 });
     tone(v, t, { f0: 120, f1: 70, glide: 0.03, gain: 0.7, tau: 0.04 });
   }
 
-  /** A foot meets the banana peel: a soft wet squish. */
-  function squish(v: Voice, t: number): void {
-    noise(v, t, { pink: true, filters: [{ type: 'lowpass', f: 650, f1: 300, glide: 0.04 }], gain: 1, attack: 0.004, tau: 0.05 });
-    tone(v, t, { f0: 170, f1: 95, glide: 0.04, gain: 0.5, attack: 0.004, tau: 0.05 });
+  /** A foot meets the banana: thin steel shifts under the sole. */
+  function peel(v: Voice, t: number): void {
+    modal(v, t, { base: rnd(520, 620), ratios: [1, 1.9, 3.3], amps: [1, 0.6, 0.35], tau: 0.03, gain: 0.35, detune: 0.006 });
+    noise(v, t, { pink: true, filters: [{ type: 'bandpass', f: 1500, f1: 700, glide: 0.04, q: 1 }], gain: 0.9, attack: 0.003, tau: 0.035 });
+    tone(v, t, { f0: 150, f1: 90, glide: 0.04, gain: 0.5, attack: 0.003, tau: 0.04 });
   }
 
   /** A foot meets the ice patch: a crisp tick. */
@@ -398,7 +400,7 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
           case 'cake': return { dur: 0.6, max: 0.5, build: (v, t, l) => cake(v, t, l, floor) };
           case 'fish': return { dur: 0.5, max: 0.55, build: (v, t, l) => fish(v, t, l, floor) };
           case 'vacuum': return { dur: 0.4, max: floor ? 0.12 : 0.35, build: vacuumBump };
-          case 'banana': return floor ? null : { dur: 0.5, max: 0.22, build: (v, t) => squish(v, t) };
+          case 'banana': return floor ? null : { dur: 0.5, max: 0.22, build: (v, t) => peel(v, t) };
           case 'ice': return floor ? null : { dur: 0.3, max: 0.25, build: (v, t) => iceTick(v, t) };
           default: return null;
         }
@@ -485,7 +487,7 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
     return s;
   }
 
-  function makeLoop(kind: SlideKind): Loop {
+  function makeLoop(kind: LoopKind): Loop {
     const c = ctx!;
     const out = c.createGain();
     out.gain.value = 0;
@@ -536,38 +538,53 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
       return { gain: out, srcs, zeroSince: -1, set: (l, now) => { target(bp.frequency, 4200 + 2500 * l, now); target(out.gain, 0.1 * Math.pow(l, 1.2), now); } };
     }
     if (kind === 'banana') {
-      // A rubber squeak: a resonant tone with stick-slip amplitude, plus a little hiss.
-      const osc = c.createOscillator();
-      osc.type = 'sawtooth';
-      osc.frequency.value = 1100;
+      // Steel slipping on the floor under a foot: a narrow scrape with a stick-slip rasp.
+      const src = loopNoise(white);
       const bp = c.createBiquadFilter();
       bp.type = 'bandpass';
-      bp.Q.value = 9;
+      bp.Q.value = 7;
       const am = c.createGain();
-      am.gain.value = 0.55;
-      lfoStart(52, 0.45, am.gain);
-      osc.connect(bp);
+      am.gain.value = 0.6;
+      lfoStart(43, 0.35, am.gain);
+      src.connect(bp);
       bp.connect(am);
       am.connect(out);
-      osc.start(t0);
-      srcs.push(osc);
-      const hiss = loopNoise(white);
-      const hb = c.createBiquadFilter();
-      hb.type = 'bandpass';
-      hb.frequency.value = 1700;
-      hb.Q.value = 4;
-      const hg = c.createGain();
-      hg.gain.value = 0.25;
-      hiss.connect(hb);
-      hb.connect(hg);
-      hg.connect(out);
-      srcs.push(hiss);
+      srcs.push(src);
+      return { gain: out, srcs, zeroSince: -1, set: (l, now) => { target(bp.frequency, 1300 + 1100 * l, now, 0.04); target(out.gain, 0.34 * Math.pow(l, 1.1), now); } };
+    }
+    if (kind === 'motors') {
+      // Many small gearboxes: two close tones and a trace of gear noise. They rise with the speed of the joints.
+      const lp = c.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.value = 900;
+      const tones = [1, 1.013, 2.02].map((k, i) => {
+        const o = c.createOscillator();
+        o.type = 'triangle';
+        o.frequency.value = 150 * k;
+        const g = c.createGain();
+        g.gain.value = [0.5, 0.5, 0.22][i]!;
+        o.connect(g).connect(lp);
+        o.start(t0);
+        srcs.push(o);
+        return { o, k };
+      });
+      lp.connect(out);
+      const src = loopNoise(white);
+      const bp = c.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.Q.value = 3;
+      const ng = c.createGain();
+      ng.gain.value = 0.35;
+      src.connect(bp);
+      bp.connect(ng);
+      ng.connect(out);
+      srcs.push(src);
       return {
         gain: out, srcs, zeroSince: -1,
         set: (l, now) => {
-          target(osc.frequency, 950 + 900 * l, now, 0.04);
-          target(bp.frequency, 950 + 900 * l, now, 0.04);
-          target(out.gain, 0.14 * Math.pow(l, 1.1), now);
+          for (const { o, k } of tones) target(o.frequency, (130 + 170 * l) * k, now, 0.05);
+          target(bp.frequency, 1500 + 1300 * l, now, 0.05);
+          target(out.gain, 0.055 * Math.pow(l, 0.8), now, l > 0 ? 0.05 : 0.12);
         },
       };
     }
@@ -622,7 +639,7 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
   function updateLoops(): void {
     if (!ctx && !Object.values(wanted).some((l) => l > 0.004)) return;
     const now = setup().currentTime;
-    for (const kind of Object.keys(wanted) as SlideKind[]) {
+    for (const kind of Object.keys(wanted) as LoopKind[]) {
       const l = clamp01(wanted[kind]);
       let lp = loops.get(kind);
       if (l > 0.004 && !lp) {
@@ -665,12 +682,16 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
       for (const k of Object.keys(levels) as SlideKind[]) wanted[k] = levels[k] ?? 0;
       updateLoops();
     },
+    setMotors(level) {
+      wanted.motors = level;
+      updateLoops();
+    },
     stopAll() {
       if (!ctx) return;
       const now = ctx.currentTime;
       for (const v of voices) kill(v, now);
       voices.length = 0;
-      for (const k of Object.keys(wanted) as SlideKind[]) wanted[k] = 0;
+      for (const k of Object.keys(wanted) as LoopKind[]) wanted[k] = 0;
       for (const lp of loops.values()) lp.set(0, now);
     },
     get activeVoices() {

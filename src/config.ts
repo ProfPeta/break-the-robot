@@ -1,7 +1,7 @@
-/** One place for the title, public URL, colors and balancing numbers. */
+/** One place for the title, public URL, profile links, colors and balancing numbers. */
 export const config = {
   title: 'Break the Robot',
-  tagline: 'Knock it over with as little force as you can.',
+  tagline: 'Make it fall with as little force as possible.',
   /** The public game URL (GitHub Pages). While empty, no URL is shown anywhere. */
   publicUrl: 'https://profpeta.github.io/break-the-robot/',
   author: 'Petr Mrázek',
@@ -12,14 +12,35 @@ export const config = {
     { name: 'LinkedIn', handle: 'petr-mrazek', url: 'https://www.linkedin.com/in/petr-mrazek' },
   ],
   version: '0.2.0',
+  /** The one line at the bottom of the result, in About and at the end of the README. */
+  hint: 'Something is coming.',
+  /** Every color of the game. The CSS custom properties and the page metadata are made from these at build time (scripts/site-meta.mjs). */
   colors: {
-    accent: '#FFD100',
-    black: '#0A0A0A',
-    ink: '#1A1A1A',
-    grey: '#8A8A8A',
-    lightGrey: '#E6E6E6',
-    white: '#FFFFFF',
+    /** Text on ember, the frames around the light. */
+    black: '#0B0E10',
+    /** Behind everything: the page and the far end of the room. Lighter than black, so the scene reads in daylight. */
+    room: '#262C31',
+    /** Buttons and tiles on the room. */
+    surface: '#363E44',
+    /** The floor where the robot walks. */
+    floor: '#4A4D4F',
+    /** Dark metal. */
+    graphite: '#1B1F22',
+    /** Calm areas, brushed metal. */
+    steel: '#AEB4BA',
+    /** Text. */
+    white: '#F0F3F3',
+    /** Captions, on the room only. */
+    muted: '#99A2A7',
+    /** Pressure scale, weakest first. Only for force or a measured value; no stop is skipped. `ember` alone may stand on its own. */
+    indigo: '#1A0785',
+    violet: '#7A0FB8',
+    crimson: '#E3123F',
+    ember: '#FF5A24',
+    whiteHeat: '#FFE9D6',
   },
+  /** The impulse, in N·s, that fills the pressure scale: the hardest single push (800 N for 0.12 s, see BALANCE.md). One mapping for everything. */
+  fullScale: 96,
   sim: {
     physicsDt: 0.005,
     decimation: 4,

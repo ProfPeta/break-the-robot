@@ -3,19 +3,19 @@
  * and the materials they are drawn with. Loaded once and cached; every Viewer (the game and the offscreen video one)
  * shares the parsed data. Bodies are addressed by the sim's body NAME, never by index.
  *
- * Look: a matte warm-white shell, graphite actuator housings and joints, rubber (hands, soles), satin metal pins,
- * a glossy black visor (the inside of the helmet's face opening), and one yellow accent as marking only. Every vertex carries a baked
- * ambient-occlusion value; it darkens the indirect light and, a little, the direct light.
+ * Look: worn brushed steel, graphite housings and joints, dark rubber (hands, soles) and a dark face opening. No marking, no
+ * color: the only color on the robot is the force light (forceShader.ts). Every vertex carries a baked ambient-occlusion
+ * value; it darkens the indirect light and, a little, the direct light.
  */
 import * as THREE from 'three';
-import { studioEnvironment } from './lab';
+import { makeForceUniforms, metal, type ForceUniforms } from './forceShader';
 
 type MaterialName = 'shell' | 'graphite' | 'metal' | 'rubber' | 'accent' | 'visor';
 
 interface Part {
   mesh: string;
   mat: MaterialName;
-  /** Drawn on top of the shell with a depth offset (the yellow band): same surface, clipped out with a clean edge. */
+  /** Drawn on top of the shell with a depth offset (the band round the waist): same surface, clipped out with a clean edge. */
   overlay: boolean;
   pos: [number, number, number];
   quat: [number, number, number, number]; // w x y z
@@ -64,7 +64,7 @@ export function robotVisualIfLoaded(): RobotVisualData | null {
   return cached;
 }
 
-/** The materials of the robot, made once per renderer (the studio reflection map lives in that renderer's GL context). */
+/** The materials of the robot, made once per renderer (each has its own force light). */
 export interface RobotMaterials {
   shell: THREE.Material;
   graphite: THREE.Material;
@@ -73,56 +73,34 @@ export interface RobotMaterials {
   accent: THREE.Material;
   /** The inside of the helmet, seen through its face opening. */
   visor: THREE.Material;
+  force: ForceUniforms;
 }
 
 const materialCache = new WeakMap<THREE.WebGLRenderer, RobotMaterials>();
 
-/**
- * Baked ambient occlusion rides on a per-vertex attribute. It scales the indirect light (hemisphere, studio reflections)
- * fully and the direct light a little, which is what a real crevice does at this resolution.
- */
-function withVertexAo(m: THREE.MeshStandardMaterial, direct = 0.45): THREE.MeshStandardMaterial {
-  m.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nattribute float aoAttr;\nvarying float vAo;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvAo = aoAttr;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying float vAo;')
-      .replace(
-        '#include <aomap_fragment>',
-        `#include <aomap_fragment>
-         reflectedLight.indirectDiffuse *= vAo;
-         reflectedLight.indirectSpecular *= vAo * vAo;
-         reflectedLight.directDiffuse *= mix(1.0, vAo, ${direct.toFixed(2)});
-         reflectedLight.directSpecular *= mix(1.0, vAo, ${direct.toFixed(2)});`,
-      );
-  };
-  return m;
-}
-
 export function robotMaterials(renderer: THREE.WebGLRenderer): RobotMaterials {
   const hit = materialCache.get(renderer);
   if (hit) return hit;
-  const envMap = studioEnvironment(renderer);
-  // `lit` materials sample the prefiltered studio map (costly per pixel: metal and the visor, which are small on screen);
-  // the matte ones get their soft sheen from the sun and the hemisphere light alone
-  const std = (p: THREE.MeshStandardMaterialParameters, lit = false) => withVertexAo(new THREE.MeshStandardMaterial(lit ? { envMap, ...p } : p));
+  const force = makeForceUniforms();
+  const std = (p: THREE.MeshStandardMaterialParameters, rim: number, wear: number) =>
+    metal(new THREE.MeshStandardMaterial(p), { ao: 0.45, rim, wear, force });
   const made: RobotMaterials = {
-    shell: std({ color: '#e9e7e2', roughness: 0.34, metalness: 0 }),
-    graphite: std({ color: '#2b2e32', roughness: 0.42, metalness: 0.2 }),
-    metal: std({ color: '#a9adb3', roughness: 0.36, metalness: 0.95, envMapIntensity: 0.5 }, true),
-    // double sided: the helmet's thin face frame is a single sheet in places and must not show the white lab through it
-    rubber: std({ color: '#222326', roughness: 0.78, metalness: 0, side: THREE.DoubleSide }),
+    shell: std({ color: '#cdd1d4', roughness: 0.32, metalness: 0.82, envMapIntensity: 1.55 }, 0.3, 0.5),
+    graphite: std({ color: '#6d757b', roughness: 0.46, metalness: 0.75, envMapIntensity: 1.3 }, 0.3, 0.6),
+    metal: std({ color: '#c3c8cd', roughness: 0.24, metalness: 1, envMapIntensity: 1.25 }, 0.2, 0.8),
+    // double sided: the helmet's thin face frame is a single sheet in places and must not show the room through it
+    rubber: std({ color: '#40464b', roughness: 0.8, metalness: 0, side: THREE.DoubleSide }, 0.3, 0.5),
     accent: std({
-      color: '#FFDA1A',
-      roughness: 0.42,
-      metalness: 0,
+      color: '#626a70',
+      roughness: 0.5,
+      metalness: 0.5,
       // an overlay lies on the shell's own surface: pull it towards the camera so it wins the depth test
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
-    }),
-    visor: std({ color: '#050506', roughness: 0.28, metalness: 0, envMapIntensity: 0.3 }, true),
+    }, 0.3, 0.6),
+    visor: std({ color: '#14171a', roughness: 0.45, metalness: 0.2 }, 0.3, 0.4),
+    force,
   };
   materialCache.set(renderer, made);
   return made;

@@ -3,7 +3,7 @@
  *
  *  - 'classical' (default): short loops of public-domain pieces (see music-scores.ts and MUSIC.md), played
  *    by our own synthesized piano and string pad. Pieces follow one another, each looping twice.
- *  - 'lab': quiet laboratory ambience (room tone, faint HVAC, now and then a distant electronic sound).
+ *  - 'lab': the quiet room, the default (low room tone, a little air, no events). The id is kept: it is stored in players' browsers.
  *
  * Everything is synthesized at run time; nothing is downloaded and no recording is used. Notes are scheduled
  * on the AudioContext clock by a look-ahead scheduler (a timer only wakes it up, it never decides timing),
@@ -12,17 +12,17 @@
  *
  * Wiring: `const music = createMusic();` once; call `music.start()` inside the first user gesture; then
  * `music.setMode('lab' | 'classical')` and `music.setMuted(bool)` from the UI. `renderOffline` renders a
- * piece or the lab ambience to an AudioBuffer (tests, trailer).
+ * piece or the quiet room to an AudioBuffer (tests, trailer).
  */
 import { setMuted as setContextMuted, unlockAudio } from './context';
 import { PIECES, type Piece } from './music-scores';
-import { createChain, labBlip, labTimeline, startLabBeds, Synth, type Chain } from './music-synth';
+import { createChain, startRoomTone, Synth, type Chain } from './music-synth';
 
 export { PIECES, type Piece } from './music-scores';
 
 export type MusicMode = 'classical' | 'lab';
 
-export interface LabAmbience {
+export interface QuietRoom {
   readonly kind: 'lab';
   readonly id: 'lab';
   readonly title: string;
@@ -30,9 +30,9 @@ export interface LabAmbience {
   readonly cycleSeconds: number;
   readonly level: number;
 }
-export const LAB_AMBIENCE: LabAmbience = { kind: 'lab', id: 'lab', title: 'Laboratory ambience', cycleSeconds: 96, level: 0.17 };
+export const QUIET_ROOM: QuietRoom = { kind: 'lab', id: 'lab', title: 'Quiet room', cycleSeconds: 96, level: 0.17 };
 
-export type MusicSource = Piece | LabAmbience;
+export type MusicSource = Piece | QuietRoom;
 
 /** Length of one loop of a source, in seconds. */
 export function loopSeconds(src: MusicSource): number {
@@ -67,13 +67,8 @@ function pieceCycle(piece: Piece, synth: Synth): Cycle {
   return { seconds: loopSeconds(piece), events };
 }
 
-function labCycle(lab: LabAmbience, ctx: BaseAudioContext, dest: AudioNode): Cycle {
-  const events = labTimeline(lab.cycleSeconds).map((e) => ({
-    t: e.t,
-    play: (when: number) => labBlip(ctx, dest, when, e.kind, lab.level * 3),
-  }));
-  return { seconds: lab.cycleSeconds, events };
-}
+/** The quiet room has no events: only its continuous tone. */
+const roomCycle = (room: QuietRoom): Cycle => ({ seconds: room.cycleSeconds, events: [] });
 
 /**
  * Plays a chain of cycles end to end. `pump(horizon)` schedules every event that falls before `horizon` (in
@@ -113,19 +108,19 @@ class Sequencer {
 // ---------------------------------------------------------------------------------------------------------
 
 /**
- * Render `seconds` of a piece (looping if it is shorter) or of the lab ambience into an AudioBuffer.
+ * Render `seconds` of a piece (looping if it is shorter) or of the quiet room into an AudioBuffer.
  * Deterministic: the same arguments always give the same samples. Uses the same instruments, reverb and
  * limiter as the live player, at unity gain (no mute, no bus gain).
  */
 export async function renderOffline(src: MusicSource | string, seconds: number, sampleRate = 44100): Promise<AudioBuffer> {
-  const source = typeof src === 'string' ? (src === 'lab' ? LAB_AMBIENCE : PIECES.find((p) => p.id === src)) : src;
+  const source = typeof src === 'string' ? (src === 'lab' ? QUIET_ROOM : PIECES.find((p) => p.id === src)) : src;
   if (!source) throw new Error(`unknown music source "${String(src)}"`);
   const ctx = new OfflineAudioContext(2, Math.ceil(seconds * sampleRate), sampleRate);
   const chain = createChain(ctx, ctx.destination);
   let cycle: () => Cycle;
   if (source.kind === 'lab') {
-    startLabBeds(ctx, chain.direct, 0, source.level);
-    cycle = () => labCycle(source, ctx, chain.input);
+    startRoomTone(ctx, chain.direct, 0, source.level);
+    cycle = () => roomCycle(source);
   } else {
     const c = pieceCycle(source, new Synth(ctx, chain.input));
     cycle = () => c;
@@ -250,18 +245,16 @@ class Player {
       }, now + 0.15);
       this.layer = { gains: [gain], seq, stop: () => gain.disconnect() };
     } else {
-      // Beds skip the reverb (they are already diffuse); the distant electronic sounds go through it.
+      // Beds skip the reverb (they are already diffuse).
       const bedGain = fadeIn(ctx.createGain());
       bedGain.connect(this.chain.direct);
-      const blipGain = fadeIn(ctx.createGain());
-      blipGain.connect(this.chain.input);
-      const beds = startLabBeds(ctx, bedGain, now, LAB_AMBIENCE.level);
-      const c = labCycle(LAB_AMBIENCE, ctx, blipGain);
+      const beds = startRoomTone(ctx, bedGain, now, QUIET_ROOM.level);
+      const c = roomCycle(QUIET_ROOM);
       this.current = null;
       this.layer = {
-        gains: [bedGain, blipGain],
+        gains: [bedGain],
         seq: new Sequencer(() => c, now + 0.15),
-        stop: () => { beds.stop(ctx.currentTime); bedGain.disconnect(); blipGain.disconnect(); },
+        stop: () => { beds.stop(ctx.currentTime); bedGain.disconnect(); },
       };
     }
   }
@@ -288,7 +281,7 @@ export interface MusicController {
   /** Mutes everything (music and sound effects) through the shared master bus. */
   setMuted(muted: boolean): void;
   isMuted(): boolean;
-  /** The classical piece now playing, or null (lab mode, not started, paused). */
+  /** The classical piece now playing, or null (quiet room, not started, paused). */
   nowPlaying(): Piece | null;
   /** Skip to the next piece. */
   next(): void;

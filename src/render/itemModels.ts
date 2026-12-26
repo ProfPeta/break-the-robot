@@ -1,24 +1,25 @@
 /**
  * Detailed models for the interactive items (ball, cake, fish, pan, vacuum, banana peel, ice patch).
  *
+ * They look like objects from an evidence room: the shape of the thing, in matte steel and grey, never in its own colors.
+ * None of them glows; an edge light keeps them readable in the dark.
+ *
  * Every model is built in the frame of its physics body, so it lines up with the collision geoms of `tools/make_sim_model.py`
  * (those stay the physics truth; details may stand a little proud of them). Each model is a few merged meshes with vertex
- * colours (at most two material layers) plus one inverted-hull outline mesh: 2 to 3 draw calls and under 6k triangles.
+ * colours (at most two material layers): 1 to 2 draw calls and under 6k triangles.
  * Geometry and materials are built once per kind and shared by all pool slots and all viewers.
  */
 import * as THREE from 'three';
+import { config } from '../config';
+import { metal } from './forceShader';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  Part, TAU, circleRing, clamp01, floorOutline, hash2, lathe, lerp, mixc, rgb, rrRing, rng, shade, smooth, spline,
+  Part, TAU, circleRing, clamp01, hash2, lathe, lerp, mixc, rgb, rrRing, rng, shade, smooth, spline,
   type RGB, type V3,
 } from './itemGeom';
 
 export type ItemKind = 'ball' | 'cake' | 'fish' | 'pan' | 'vacuum' | 'banana' | 'ice';
 export const ITEM_KINDS: readonly ItemKind[] = ['ball', 'cake', 'fish', 'pan', 'vacuum', 'banana', 'ice'];
-
-/** Outline thickness (m) of the inverted hull. About one pixel and a half at the usual camera distance. */
-const OUTLINE = 0.0042;
-const INK = '#0a0a0a';
 
 interface Layer {
   part: Part;
@@ -26,40 +27,29 @@ interface Layer {
 }
 interface Built {
   layers: Layer[];
-  /** What the shell outline is made from. */
-  hull: Part;
-  /** Flat black rings on the floor (already in place) for flat things. */
-  flat?: Part;
-  /** Outline thickness in metres; thin flat items need a thinner line. */
-  outline?: number;
 }
 interface Cached {
   meshes: { geometry: THREE.BufferGeometry; material: THREE.Material }[];
-  hull: THREE.BufferGeometry;
   triangles: number;
-  outlineTriangles: number;
 }
 
-const matte = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.66, metalness: 0 });
-const gloss = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.28, metalness: 0.05 });
-const outlineMat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
+const matte = metal(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.7 }), { rim: 0.3, wear: 0.65 });
+const gloss = metal(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.85 }), { rim: 0.3, wear: 0.55 });
+/** Ice: almost black, polished; it shows by what it reflects. */
+const polished = metal(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.16, metalness: 0.92, envMapIntensity: 1.3 }), { rim: 0.25, wear: 0.25 });
 
 const M = (x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, s = 1): THREE.Matrix4 =>
   new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz, 'XYZ')), new THREE.Vector3(s, s, s));
 
 class Builder {
   readonly layers = new Map<THREE.Material, Part>();
-  readonly hull = new Part();
-  flat: Part | undefined;
-  outline: number | undefined;
-  add(material: THREE.Material, part: Part, outline = true): void {
+  add(material: THREE.Material, part: Part): void {
     let p = this.layers.get(material);
     if (!p) this.layers.set(material, (p = new Part()));
     p.append(part);
-    if (outline) this.hull.append(part);
   }
   done(): Built {
-    return { layers: [...this.layers].map(([material, part]) => ({ part, material })), hull: this.hull, flat: this.flat, outline: this.outline };
+    return { layers: [...this.layers].map(([material, part]) => ({ part, material })) };
   }
 }
 
@@ -129,64 +119,41 @@ function fromGeometry(geo: THREE.BufferGeometry, color: RGB): Part {
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// Ball: a classic football, 12 black pentagons and 20 white hexagons, seams baked into a texture
+// Ball: matte black with a fine grain, like skin. It is read by its edge light and never glows.
 // ------------------------------------------------------------------------------------------------------------------
 
-function ballTexture(): THREE.CanvasTexture {
-  const W = 1024, H = 512;
+/** Height map of small irregular cells with soft grooves between them. */
+function grainTexture(): THREE.CanvasTexture {
+  const W = 512, H = 256;
   const cv = document.createElement('canvas');
   cv.width = W;
   cv.height = H;
   const ctx = cv.getContext('2d')!;
   const img = ctx.createImageData(W, H);
-  const phi = (1 + Math.sqrt(5)) / 2;
-  const unit = (v: V3): V3 => {
-    const l = Math.hypot(v[0], v[1], v[2]);
-    return [v[0] / l, v[1] / l, v[2] / l];
-  };
-  const pent: V3[] = [];
-  for (const a of [-1, 1]) for (const b of [-phi, phi]) pent.push(unit([0, a, b]), unit([a, b, 0]), unit([b, 0, a]));
-  const hex: V3[] = [];
-  for (const a of [-1, 1]) for (const b of [-1, 1]) for (const c of [-1, 1]) hex.push(unit([a, b, c]));
-  for (const a of [-1 / phi, 1 / phi]) for (const b of [-phi, phi]) hex.push(unit([0, b, a]), unit([a, 0, b]), unit([b, a, 0]));
-  const white = [243, 243, 240], black = [24, 25, 28], seam = [96, 97, 100];
-  const K = 1.257; // pentagon in-radius against hexagon in-radius of a truncated icosahedron
+  const CELL = 8;
+  const nx = W / CELL, ny = H / CELL;
   for (let y = 0; y < H; y++) {
-    const lat = Math.PI * (0.5 - (y + 0.5) / H);
-    const cl = Math.cos(lat), sl = Math.sin(lat);
     for (let x = 0; x < W; x++) {
-      const lon = (TAU * (x + 0.5)) / W;
-      const d: V3 = [cl * Math.cos(lon), cl * Math.sin(lon), sl];
-      let bp = -2;
-      for (const p of pent) bp = Math.max(bp, d[0] * p[0] + d[1] * p[1] + d[2] * p[2]);
-      let bh = -2, bh2 = -2;
-      for (const h of hex) {
-        const k = d[0] * h[0] + d[1] * h[1] + d[2] * h[2];
-        if (k > bh) {
-          bh2 = bh;
-          bh = k;
-        } else if (k > bh2) bh2 = k;
+      const cx = Math.floor(x / CELL), cy = Math.floor(y / CELL);
+      let d1 = 99, d2 = 99;
+      for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) {
+        const gx = cx + i, gy = cy + j;
+        const wx = (gx + nx) % nx, wy = (gy + ny) % ny;
+        const d = Math.hypot((gx + 0.15 + 0.7 * hash2(wx, wy)) * CELL - x, (gy + 0.15 + 0.7 * hash2(wx + 71, wy + 13)) * CELL - y);
+        if (d < d1) [d1, d2] = [d, d1];
+        else if (d < d2) d2 = d;
       }
-      const aP = Math.acos(Math.min(1, bp)), aH = Math.acos(Math.min(1, bh)), aH2 = Math.acos(Math.min(1, bh2));
-      const sPH = (aH - K * aP) / (1 + K); // > 0 inside a pentagon, the signed distance (rad) to its edge
-      const sHH = (aH2 - aH) / 2; // distance to the nearest hexagon-hexagon edge
-      const edge = Math.min(Math.abs(sPH), sPH > 0 ? 9 : sHH);
-      let c = sPH > 0 ? black : white;
-      const w = 0.0075;
-      const k = 1 - smooth(w * 0.5, w * 1.6, edge);
+      const v = 255 * smooth(0, 0.42, (d2 - d1) / CELL);
       const o = (y * W + x) * 4;
-      const col = k > 0 ? [lerp(c[0]!, seam[0]!, k), lerp(c[1]!, seam[1]!, k), lerp(c[2]!, seam[2]!, k)] : c;
-      img.data[o] = col[0]!;
-      img.data[o + 1] = col[1]!;
-      img.data[o + 2] = col[2]!;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = v;
       img.data[o + 3] = 255;
     }
   }
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
-  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
   return tex;
 }
 
@@ -198,18 +165,18 @@ function buildBall(): Built {
     const lat = -Math.PI / 2 + (Math.PI * i) / (n - 1);
     rings.push(circleRing(seg, R * Math.cos(lat), R * Math.sin(lat)));
   }
-  const mat = new THREE.MeshStandardMaterial({ map: ballTexture(), vertexColors: true, roughness: 0.42, metalness: 0 });
+  const mat = metal(new THREE.MeshStandardMaterial({ color: '#23272a', bumpMap: grainTexture(), bumpScale: 1.4, vertexColors: true, roughness: 0.72, metalness: 0 }), { rim: 1.5 });
   b.add(mat, new Part().loft(rings, [1, 1, 1]));
   return b.done();
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// Cake: three sponge layers, cream between, pink frosting with drips, rosettes, sprinkles and a cherry, on a plate
+// Cake: three layers, frosting with drips, rosettes, sprinkles and a cherry, on a plate; all of it steel and grey
 // ------------------------------------------------------------------------------------------------------------------
 
 function buildCake(): Built {
   const b = new Builder();
-  const SPONGE = rgb('#E3B466'), CRUST = rgb('#A9712F'), CREAM = rgb('#FFF3DA'), PINK = rgb('#F29DB6'), PINK_L = rgb('#FFC8D8'), PLATE = rgb('#F6F6F4');
+  const SPONGE = rgb('#8b9298'), CRUST = rgb('#737a80'), CREAM = rgb('#c3c8cc'), PINK = rgb('#a4abb1'), PINK_L = rgb('#c8cdd1'), PLATE = rgb('#9aa1a7');
   const NC = 4, NE = 3, NF = 8;
   const z0 = -0.0612;
 
@@ -247,7 +214,7 @@ function buildCake(): Built {
   b.add(matte, cream(0.0088, 0.0188));
   b.add(matte, sponge(0.0188, 0.0488, 3));
 
-  // frosting: a thick pink cap over the top layer that runs down the sides in rounded drips
+  // frosting: a thick cap over the top layer that runs down the sides in rounded drips
   const topZ = 0.0568, sideZ = 0.0488;
   const N = 4 * (NC + 1) + 4 * NF;
   const drip = (j: number): number => {
@@ -282,15 +249,15 @@ function buildCake(): Built {
   for (const [x, y] of rosettes) b.add(matte, rosette(x, y));
 
   // a cherry with a stem, in the gloss layer
-  const cherry = sphere(0.0195, 0.0195, 0.018, (p) => mixc(rgb('#A80F27'), rgb('#D3213A'), clamp01((p[2] / 0.018 + 0.2) * 0.7)), 14, 9).transform(M(0, 0, topZ + 0.0135));
+  const cherry = sphere(0.0195, 0.0195, 0.018, (p) => mixc(rgb('#5c6369'), rgb('#8b9298'), clamp01((p[2] / 0.018 + 0.2) * 0.7)), 14, 9).transform(M(0, 0, topZ + 0.0135));
   b.add(gloss, cherry);
   const stemPath: V3[] = [[0, 0, topZ + 0.029], [0.0012, 0.0018, topZ + 0.039], [0.0045, 0.004, topZ + 0.0475], [0.0105, 0.0055, topZ + 0.0525]];
-  b.add(matte, tube(stemPath, [0.0019, 0.0016, 0.0014, 0.0013], 6, rgb('#4B3A1F')), false);
+  b.add(matte, tube(stemPath, [0.0019, 0.0016, 0.0014, 0.0013], 6, rgb('#5c6369')));
 
   // sprinkles
   const rand = rng(11);
   const sprinkles = new Part();
-  const palette = ['#FFFFFF', '#FFD100', '#7DB5E4', '#8FD5B4', '#FFFFFF', '#B9BCC2'].map(rgb);
+  const palette = ['#dfe3e6', '#7f868c', '#c3c8cc', '#686f75', '#dfe3e6', '#aeb4ba'].map(rgb);
   for (let k = 0; k < 34; k++) {
     let x = 0, y = 0;
     for (let tries = 0; tries < 20; tries++) {
@@ -302,7 +269,7 @@ function buildCake(): Built {
     const sp = new Part().box(0, 0, 0, 0.0062, 0.0016, 0.0016, palette[k % palette.length]!).transform(M(x, y, topZ + 0.0014, 0, 0, rand() * Math.PI));
     sprinkles.append(sp);
   }
-  b.add(matte, sprinkles, false);
+  b.add(matte, sprinkles);
   return b.done();
 }
 
@@ -316,8 +283,8 @@ function fishTexture(): THREE.CanvasTexture {
   cv.width = W;
   cv.height = H;
   const ctx = cv.getContext('2d')!;
-  // countershading: dark blue back, silver flanks, pale belly (u = angle round the body, 0 = back)
-  const stops: [number, string][] = [[0, '#3C6489'], [0.26, '#5F8BB0'], [0.42, '#9DBBD1'], [0.58, '#C9DAE6'], [0.75, '#E3EDF3'], [1, '#F2F6F8']];
+  // countershading in greys: darker back, pale belly (u = angle round the body, 0 = back)
+  const stops: [number, string][] = [[0, '#6d747a'], [0.26, '#868d93'], [0.42, '#a4abb1'], [0.58, '#bcc2c7'], [0.75, '#ccd1d5'], [1, '#d5dade']];
   const colorAt = (t: number): RGB => {
     for (let i = 0; i < stops.length - 1; i++) {
       const a = stops[i]!, b = stops[i + 1]!;
@@ -340,7 +307,7 @@ function fishTexture(): THREE.CanvasTexture {
   for (let k = 0; k < 90; k++) {
     const u = (rand() < 0.5 ? rand() * 0.2 : 1 - rand() * 0.2) * 1;
     const v = rand();
-    ctx.fillStyle = `rgba(28,52,80,${0.25 + rand() * 0.25})`;
+    ctx.fillStyle = `rgba(52,57,61,${0.25 + rand() * 0.25})`;
     ctx.beginPath();
     ctx.ellipse(u * W, v * H, 2 + rand() * 3, 2 + rand() * 3, 0, 0, TAU);
     ctx.fill();
@@ -356,7 +323,7 @@ function fishTexture(): THREE.CanvasTexture {
       ctx.beginPath();
       ctx.arc(cx, cy, cw * 0.55, 0.12 * Math.PI, 0.88 * Math.PI);
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(25,55,90,0.16)';
+      ctx.strokeStyle = 'rgba(40,45,49,0.3)';
       ctx.beginPath();
       ctx.arc(cx, cy + 1.8, cw * 0.55, 0.12 * Math.PI, 0.88 * Math.PI);
       ctx.stroke();
@@ -364,7 +331,7 @@ function fishTexture(): THREE.CanvasTexture {
   }
   // lateral line and gill cover on both flanks
   for (const u0 of [0.25, 0.75]) {
-    ctx.strokeStyle = 'rgba(40,70,100,0.55)';
+    ctx.strokeStyle = 'rgba(56,61,66,0.6)';
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.moveTo(u0 * W, H * 0.2);
@@ -374,7 +341,7 @@ function fishTexture(): THREE.CanvasTexture {
       ctx.lineTo(u0 * W + Math.sin(v * 12) * 1.6, H * (1 - v));
     }
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(30,55,85,0.8)';
+    ctx.strokeStyle = 'rgba(46,51,55,0.85)';
     ctx.lineWidth = 3.2;
     ctx.beginPath();
     for (let k = 0; k <= 24; k++) {
@@ -451,13 +418,13 @@ function buildFish(): Built {
     }
     rings.push(ring);
   }
-  const mat = new THREE.MeshStandardMaterial({ map: fishTexture(), vertexColors: true, roughness: 0.34, metalness: 0.08 });
+  const mat = metal(new THREE.MeshStandardMaterial({ map: fishTexture(), vertexColors: true, roughness: 0.36, metalness: 0.8 }), { rim: 0.3, wear: 0.5 });
   const bodyPart = new Part().loft(rings, [1, 1, 1]);
-  bodyPart.cap(rings[0]!, [-1, 0, 0], [0.74, 0.8, 0.86]);
+  bodyPart.cap(rings[0]!, [-1, 0, 0], [0.5, 0.52, 0.54]);
   b.add(mat, bodyPart);
 
   // tail: a forked fan rooted at the narrow end of the body
-  const FIN = rgb('#4E7396'), FIN_D = rgb('#355878'), FIN_L = rgb('#8DB0CA');
+  const FIN = rgb('#8b9298'), FIN_D = rgb('#6d747a'), FIN_L = rgb('#bcc2c7');
   const finColor = (_a: number, s: number, ridge: number): RGB => mixc(mixc(FIN, FIN_D, ridge * 0.55), FIN_L, smooth(0.75, 1, s) * 0.35);
   const yTail = bend(X0 + 0.01);
   const tail = fin(
@@ -510,8 +477,8 @@ function buildFish(): Built {
     const yBody = bend(x) - side * (widthK * body((x - X0) / LEN) * 0.88);
     return f.transform(M(x, yBody, z, side * 1.8, 0, 0));
   };
-  b.add(matte, pectoral(-1, 0.17, -0.012, 0.075), false);
-  b.add(matte, pectoral(1, 0.17, -0.012, 0.075), false);
+  b.add(matte, pectoral(-1, 0.17, -0.012, 0.075));
+  b.add(matte, pectoral(1, 0.17, -0.012, 0.075));
 
   // eyes: a pale iris with a dark pupil, on both sides of the head
   for (const side of [-1, 1]) {
@@ -521,24 +488,24 @@ function buildFish(): Built {
     const ex = 0.236, ey = bend(ex) - side * widthK * h * Math.sin(phi) * 1.0, ez = h * Math.cos(phi);
     const nrm = new THREE.Vector3(0, -side * widthK * Math.sin(phi) / widthK, Math.cos(phi)).normalize();
     nrm.set(0, -side * Math.sin(phi) * 0.8, Math.cos(phi)).normalize();
-    const iris = sphere(0.0125, 0.0125, 0.0125, rgb('#D8D2A8'), 12, 8).transform(M(ex + 0.002, ey + nrm.y * 0.003, ez + nrm.z * 0.003));
-    const pupil = sphere(0.0072, 0.0072, 0.0072, rgb('#0b0b0d'), 10, 7).transform(M(ex + 0.0045, ey + nrm.y * 0.0105, ez + nrm.z * 0.0105));
-    b.add(matte, iris, false);
-    b.add(matte, pupil, false);
+    const iris = sphere(0.0125, 0.0125, 0.0125, rgb('#c8cdd1'), 12, 8).transform(M(ex + 0.002, ey + nrm.y * 0.003, ez + nrm.z * 0.003));
+    const pupil = sphere(0.0072, 0.0072, 0.0072, rgb('#0e1113'), 10, 7).transform(M(ex + 0.0045, ey + nrm.y * 0.0105, ez + nrm.z * 0.0105));
+    b.add(matte, iris);
+    b.add(matte, pupil);
   }
   // mouth: a dark lip line low on the snout
-  const mouth = tube([[0.299, bend(0.3) - 0.017, -0.0065], [0.308, bend(0.3), -0.007], [0.299, bend(0.3) + 0.017, -0.0065]], [0.0016, 0.0019, 0.0016], 6, rgb('#243649'));
-  b.add(matte, mouth, false);
+  const mouth = tube([[0.299, bend(0.3) - 0.017, -0.0065], [0.308, bend(0.3), -0.007], [0.299, bend(0.3) + 0.017, -0.0065]], [0.0016, 0.0019, 0.0016], 6, rgb('#3a3f44'));
+  b.add(matte, mouth);
   return b.done();
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// Frying pan: a dark non-stick pan with a steel lip, a lighter cooking circle and a riveted handle with a hanging hole
+// Frying pan: a steel pan with a bright lip, a lighter cooking circle and a riveted handle with a hanging hole
 // ------------------------------------------------------------------------------------------------------------------
 
 function buildPan(): Built {
   const b = new Builder();
-  const OUT = rgb('#2A2B2F'), OUT_D = rgb('#1B1C1F'), STEEL = rgb('#BCC0C6'), IN_WALL = rgb('#1F2024'), IN_FLOOR = rgb('#2C2E33'), IN_CIRCLE = rgb('#4B4E55'), IN_RING = rgb('#6C7078');
+  const OUT = rgb('#7f868c'), OUT_D = rgb('#666d73'), STEEL = rgb('#d0d5d9'), IN_WALL = rgb('#757c82'), IN_FLOOR = rgb('#868d93'), IN_CIRCLE = rgb('#9aa1a7'), IN_RING = rgb('#c3c8cc');
   const vessel = lathe([
     [0.0, -0.015, OUT_D], [0.112, -0.015, OUT_D], [0.124, -0.0145, OUT], [0.1335, -0.0118, OUT],
     [0.1505, 0.0125, OUT], [0.152, 0.0152, STEEL], [0.1512, 0.0172, STEEL], [0.1472, 0.0176, STEEL], [0.1448, 0.0158, STEEL],
@@ -566,20 +533,20 @@ function buildPan(): Built {
   shape.holes.push(hole);
   const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.011, bevelEnabled: true, bevelThickness: 0.0035, bevelSize: 0.0028, bevelSegments: 3, curveSegments: 18 });
   geo.translate(0, 0, -0.0145 + 0.0035);
-  b.add(matte, fromGeometry(geo, rgb('#1E1F22')));
+  b.add(matte, fromGeometry(geo, rgb('#757c82')));
   // two rivets on top of the handle and one under it
-  for (const x of [0.176, 0.212]) b.add(gloss, sphere(0.0052, 0.0052, 0.0042, rgb('#C9CDD2'), 12, 7).transform(M(x, 0, 0.0036)), false);
-  b.add(gloss, sphere(0.0052, 0.0052, 0.0042, rgb('#C9CDD2'), 12, 7).transform(M(0.176, 0, -0.0145)), false);
+  for (const x of [0.176, 0.212]) b.add(gloss, sphere(0.0052, 0.0052, 0.0042, rgb('#C9CDD2'), 12, 7).transform(M(x, 0, 0.0036)));
+  b.add(gloss, sphere(0.0052, 0.0052, 0.0042, rgb('#C9CDD2'), 12, 7).transform(M(0.176, 0, -0.0145)));
   return b.done();
 }
 
 // ------------------------------------------------------------------------------------------------------------------
-// Robot vacuum: a graphite disc with a lighter ring, a button with a light ring, a lidar turret, a bumper and two side brushes
+// Robot vacuum: a steel disc with a lighter ring, a button with a ring, a lidar turret, a bumper and two side brushes
 // ------------------------------------------------------------------------------------------------------------------
 
 function buildVacuum(): Built {
   const b = new Builder();
-  const SHELL = rgb('#3A3D43'), SKIRT = rgb('#17181B'), RING = rgb('#9EA2A9'), BTN = rgb('#D9DCE0'), LED = rgb('#FFD100'), STRIPE = rgb('#FFD100'), TOPC = rgb('#33363B');
+  const SHELL = rgb('#868d93'), SKIRT = rgb('#4d5358'), RING = rgb('#c3c8cc'), BTN = rgb('#d0d5d9'), LED = rgb('#5c6369'), STRIPE = rgb('#5c6369'), TOPC = rgb('#7a8187');
   const shell = lathe([
     [0.0, 0.003, SKIRT], [0.15, 0.003, SKIRT], [0.172, 0.006, SKIRT], [0.1785, 0.015, SKIRT],
     [0.1795, 0.027, SKIRT], [0.1795, 0.0395, SHELL], [0.1795, 0.0455, STRIPE], [0.1795, 0.0495, STRIPE], [0.1795, 0.0495, SHELL], [0.1795, 0.062, SHELL],
@@ -601,11 +568,11 @@ function buildVacuum(): Built {
     bumperRings.push(section.map(([r, z]) => [r * pinch * Math.cos(a), r * pinch * Math.sin(a), z] as V3));
   }
   // rings run along the arc; sections close through the shell, so this reads as a ridge
-  const bumper = new Part().loft(bumperRings, rgb('#1B1C1F'), { closed: false, flip: true });
+  const bumper = new Part().loft(bumperRings, rgb('#5c6369'), { closed: false, flip: true });
   b.add(matte, bumper);
-  for (const k of [0, NA]) bumper.cap(bumperRings[k]!, [0, 0, 1], rgb('#1B1C1F'));
+  for (const k of [0, NA]) bumper.cap(bumperRings[k]!, [0, 0, 1], rgb('#5c6369'));
 
-  // lidar turret and a flat dust-bin lid at the back, a button with a light ring in front
+  // lidar turret and a flat dust-bin lid at the back, a button with a ring in front
   const lidar = lathe([
     [0.0, 0.0888, SKIRT], [0.041, 0.0888, SKIRT], [0.043, 0.093, TOPC], [0.0405, 0.0975, RING], [0.036, 0.0992, TOPC], [0.0, 0.0995, TOPC],
   ], 40).transform(M(-0.045, 0, 0));
@@ -615,7 +582,7 @@ function buildVacuum(): Built {
   ], 48).transform(M(0.066, 0, 0));
   b.add(gloss, button);
 
-  // two side brushes: a hub with five yellow bristle arms, low and just outside the disc
+  // two side brushes: a hub with five bristle arms, low and just outside the disc
   for (const [side, phase] of [[1, 0.3], [-1, 1.1]] as const) {
     const brush = new Part();
     brush.append(lathe([[0.0, 0.004, SKIRT], [0.012, 0.004, SKIRT], [0.012, 0.015, SKIRT], [0.0, 0.016, SKIRT]], 14));
@@ -623,7 +590,7 @@ function buildVacuum(): Built {
       const arm = new Part().box(0.03, 0, 0, 0.03, 0.0035, 0.0016, LED).transform(M(0, 0, 0.0075, 0, 0, phase + (TAU * k) / 5 + 0.25));
       brush.append(arm);
     }
-    b.add(matte, brush.transform(M(0.122, side * 0.138, 0)), false);
+    b.add(matte, brush.transform(M(0.122, side * 0.138, 0)));
   }
   return b.done();
 }
@@ -644,8 +611,7 @@ interface Flap {
 
 function buildBanana(): Built {
   const b = new Builder();
-  b.outline = 0.0026;
-  const YEL = rgb('#FFD51A'), YEL_D = rgb('#E0A50C'), CREAM_E = rgb('#F8E26A'), CREAM_D = rgb('#D9B53A'), BROWN = rgb('#4A3019'), SPOT = rgb('#8A5B1C');
+  const SKIN = rgb('#8b9298'), SKIN_D = rgb('#6d747a'), CREAM_E = rgb('#d0d5d9'), CREAM_D = rgb('#a4abb1'), BROWN = rgb('#4d5358'), SPOT = rgb('#5c6369');
   const hub: [number, number] = [-0.098, 0.0];
   const flaps: Flap[] = [
     { start: hub, heading: 0.1, curl: -0.28, length: 0.3, w0: 0.04, lift: 0.022, seed: 1 },
@@ -674,7 +640,7 @@ function buildBanana(): Built {
       const hgt = (0.0105 * (1 - 0.25 * s) + 0.002 * s * s) * (1 - 0.7 * Math.pow(s, 4));
       const lift = f.lift * (0.35 * Math.sin(Math.PI * Math.min(1, s * 1.1)) + Math.pow(s, 2.2));
       const ring: V3[] = [];
-      // an open trough, inner (cream) face up, with a yellow skin rim: outer wall up the left, the floor of the trough, outer wall down the right
+      // an open trough, inner (cream) face up, with a rim of skin: outer wall up the left, the floor of the trough, outer wall down the right
       const prof: [number, number][] = [[-1.1, 0.0], [-1.06, 0.55], [-0.99, 1.0]];
       for (let k = 1; k < K; k++) {
         const u = -1 + (2 * k) / K;
@@ -694,9 +660,9 @@ function buildBanana(): Built {
       if (inner) {
         const fibre = Math.pow(Math.abs(Math.sin((j - 3) * 2.1 + f.seed)), 12);
         c = mixc(CREAM_E, CREAM_D, 0.25 + 0.55 * fibre + 0.2 * hash2(Math.round(p[0] * 160), Math.round(p[1] * 160)));
-        c = mixc(c, YEL, smooth(0.7, 0.95, Math.abs(j - (NP - 1) / 2) / ((NP - 7) / 2)) * 0.95);
+        c = mixc(c, SKIN, smooth(0.7, 0.95, Math.abs(j - (NP - 1) / 2) / ((NP - 7) / 2)) * 0.95);
       } else {
-        c = mixc(YEL, YEL_D, edge + (j === 2 || j === NP - 3 ? 0.35 : 0));
+        c = mixc(SKIN, SKIN_D, edge + (j === 2 || j === NP - 3 ? 0.35 : 0));
         const spot = hash2(Math.round(p[0] * 150) + f.seed * 17, Math.round(p[1] * 150));
         if (spot > 0.965 && s > 0.1 && s < 0.9) c = mixc(c, SPOT, 0.8);
       }
@@ -707,7 +673,7 @@ function buildBanana(): Built {
   // hub where the flaps meet, and the stalk
   b.add(matte, sphere(0.03, 0.026, 0.0085, (p) => mixc(CREAM_E, CREAM_D, 0.3 + 0.4 * hash2(p[0] * 300, p[1] * 300)), 20, 7).transform(M(hub[0] + 0.004, 0, 0.0005)));
   const stalk: V3[] = [[hub[0] + 0.015, 0, 0.0105], [-0.13, 0.002, 0.0098], [-0.162, 0.008, 0.0094], [-0.193, 0.0185, 0.0092]];
-  const stem = tube(stalk, [0.0112, 0.0102, 0.0094, 0.0086], 10, (t) => mixc(YEL, rgb('#8F7E2B'), smooth(0.25, 1, t)), (a) => 1 + 0.08 * Math.cos(5 * a));
+  const stem = tube(stalk, [0.0112, 0.0102, 0.0094, 0.0086], 10, (t) => mixc(SKIN, rgb('#6d747a'), smooth(0.25, 1, t)), (a) => 1 + 0.08 * Math.cos(5 * a));
   stem.paint((p, n, c) => (p[0] < -0.188 ? mixc(c, BROWN, 0.85) : c));
   b.add(matte, stem);
   return b.done();
@@ -719,7 +685,6 @@ function buildBanana(): Built {
 
 function buildIce(): Built {
   const b = new Builder();
-  b.outline = 0.0032;
   const N = 72;
   const raw: [number, number][] = [];
   for (let j = 0; j < N; j++) {
@@ -730,7 +695,7 @@ function buildIce(): Built {
   const mx = Math.max(...raw.map((p) => Math.abs(p[0]))), my = Math.max(...raw.map((p) => Math.abs(p[1])));
   const outline: [number, number][] = raw.map(([x, y]) => [(x / mx) * 0.346, (y / my) * 0.276]);
   const ring = (k: number, z: number): V3[] => outline.map(([x, y]) => [x * k, y * k, z] as V3);
-  const EDGE = rgb('#8CC3E8'), RIM = rgb('#B4DBF3'), TOP = rgb('#E9F7FF'), TOP_D = rgb('#CFEAFB');
+  const EDGE = rgb('#6d747a'), RIM = rgb('#5c6369'), TOP = rgb('#3a4045'), TOP_D = rgb('#30363a');
   const T = 0.0066;
   const levels: [number, number, RGB][] = [
     [1.0, 0.0, EDGE], [1.0, 0.0028, EDGE], [0.994, 0.0048, EDGE], [0.978, 0.0061, RIM], [0.962, 0.0066, RIM],
@@ -743,7 +708,7 @@ function buildIce(): Built {
   });
   slab.cap(rings[rings.length - 1]!, [0, 0, 1], TOP);
   slab.cap(rings[0]!, [0, 0, -1], EDGE);
-  b.add(gloss, slab);
+  b.add(polished, slab);
   // cracks: random walks from the rim inwards, drawn as flat strips just above the top
   const rand = rng(4);
   const cracks = new Part();
@@ -752,7 +717,7 @@ function buildIce(): Built {
     const ang = Math.atan2(y1 - y0, x1 - x0);
     cracks.append(new Part().box(0, 0, 0, len / 2, w / 2, 0.0003, color).transform(M((x0 + x1) / 2, (y0 + y1) / 2, T + dz, 0, 0, ang)));
   };
-  const CR = rgb('#7DB0D8');
+  const CR = rgb('#868d93');
   const inside = (x: number, y: number): boolean => {
     let c = false;
     for (let i = 0, j = N - 1; i < N; j = i++) {
@@ -776,16 +741,14 @@ function buildIce(): Built {
   };
   const starts = [[-0.3, -0.07, 0.25], [0.04, 0.22, -1.55], [0.28, -0.11, 2.9], [0.12, -0.2, 1.6]];
   for (const [sx, sy, sa] of starts) walk(sx!, sy!, sa!, 5, 1);
-  // glossy streaks: pale parallelograms across the surface
+  // glossy streaks: pale lines across the surface
   const streak = (cx: number, cy: number, len: number, w: number, ang: number) =>
-    cracks.append(new Part().box(0, 0, 0, len / 2, w / 2, 0.0003, [1, 1, 1]).transform(M(cx, cy, T + 0.0007, 0, 0, ang)));
+    cracks.append(new Part().box(0, 0, 0, len / 2, w / 2, 0.0003, rgb('#a4abb1')).transform(M(cx, cy, T + 0.0007, 0, 0, ang)));
   streak(-0.1, 0.08, 0.2, 0.012, 0.62);
   streak(0.06, -0.02, 0.12, 0.006, 0.62);
   streak(0.17, 0.1, 0.09, 0.009, 0.62);
   streak(-0.2, -0.12, 0.08, 0.005, 0.62);
-  b.add(gloss, cracks, false);
-  // flat outline on the floor
-  b.flat = floorOutline(outline, 0.0032, 0.0012);
+  b.add(polished, cracks);
   return b.done();
 }
 
@@ -796,31 +759,13 @@ const BUILDERS: Record<ItemKind, () => Built> = {
 };
 const cache = new Map<ItemKind, Cached>();
 
-function hullOf(built: Built): THREE.BufferGeometry {
-  const shell = built.hull.hullGeometry(built.outline ?? OUTLINE);
-  if (!built.flat || built.flat.vertexCount === 0) return shell;
-  // append the floor rings (as they are, no push along the normal)
-  const pos: number[] = [...(shell.getAttribute('position').array as Float32Array)];
-  const idx: number[] = [...(shell.index!.array as Uint16Array | Uint32Array)];
-  const base = pos.length / 3;
-  for (const p of built.flat.pos) pos.push(p);
-  for (const i of built.flat.idx) idx.push(i + base);
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(pos.length / 3 > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
-  g.computeBoundingSphere();
-  shell.dispose();
-  return g;
-}
-
 function build(kind: ItemKind): Cached {
   let c = cache.get(kind);
   if (c) return c;
   const built = BUILDERS[kind]();
   const meshes = built.layers.map((l) => ({ geometry: l.part.geometry(), material: l.material }));
-  const hull = hullOf(built);
   const triangles = built.layers.reduce((n, l) => n + l.part.triangleCount, 0);
-  c = { meshes, hull, triangles, outlineTriangles: hull.index ? hull.index.count / 3 : 0 };
+  c = { meshes, triangles };
   cache.set(kind, c);
   return c;
 }
@@ -839,16 +784,13 @@ export function createItemModel(kind: ItemKind): THREE.Group {
     mesh.receiveShadow = true;
     group.add(mesh);
   }
-  const hull = new THREE.Mesh(c.hull, outlineMat);
-  hull.name = 'outline';
-  group.add(hull);
   return group;
 }
 
 /** Draw calls and triangles of a kind's model, for the budget checks. */
-export function itemModelStats(kind: ItemKind): { drawCalls: number; triangles: number; outlineTriangles: number } {
+export function itemModelStats(kind: ItemKind): { drawCalls: number; triangles: number } {
   const c = build(kind);
-  return { drawCalls: c.meshes.length + 1, triangles: c.triangles, outlineTriangles: c.outlineTriangles };
+  return { drawCalls: c.meshes.length, triangles: c.triangles };
 }
 
 /** Item kind from a body name such as `item_fish_2`, or null. */
