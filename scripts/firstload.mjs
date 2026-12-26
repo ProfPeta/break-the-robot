@@ -7,7 +7,7 @@
 // (--gzip-host adds gzip for text/js/wasm like a compressing host, for comparison), loads the game, and
 //  - sums encodedDataLength of every response (CDP Network.loadingFinished; chrome/chromium only),
 //  - records the time until the LOADING overlay is removed (cold context each run),
-//  - checks the round timer runs, the item bar exists and nothing but the favicon logged an error.
+//  - checks that the simulation runs (needs ?hook in --query), the item bar exists and nothing but the favicon logged an error.
 import { createServer } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { extname, join, normalize, resolve } from 'node:path';
@@ -49,7 +49,7 @@ const server = createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const origin = `http://127.0.0.1:${server.address().port}`;
 
-const launcher = { chrome: () => chromium.launch({ channel: 'chrome' }), chromium: () => chromium.launch(), firefox: () => firefox.launch(), webkit: () => webkit.launch() }[browserName];
+const launcher = { chrome: () => chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' }), chromium: () => chromium.launch(), firefox: () => firefox.launch(), webkit: () => webkit.launch() }[browserName];
 const browser = await launcher();
 let failed = false;
 const results = [];
@@ -81,11 +81,11 @@ for (let i = 0; i < runs; i++) {
   await page.goto(`${origin}${base}${query}`);
   await page.waitForFunction(() => window.__ttiMs !== undefined, null, { timeout: 180_000 });
   const tti = await page.evaluate(() => window.__ttiMs);
-  const t0 = Number(await page.locator('#time').textContent());
+  const t0 = await page.evaluate(() => window.btr?.round.tick ?? NaN);
   await page.waitForTimeout(1500);
-  const t1 = Number(await page.locator('#time').textContent());
+  const t1 = await page.evaluate(() => window.btr?.round.tick ?? NaN);
   const items = await page.locator('#items button').count();
-  if (!(t1 > t0)) problems.push(`round timer did not advance (${t0} -> ${t1})`);
+  if (query.includes('hook') && !(t1 > t0)) problems.push(`round timer did not advance (${t0} -> ${t1})`);
   if (items < 1) problems.push('item bar empty');
   if (walkSeeds > 0) {
     const hashes = [];

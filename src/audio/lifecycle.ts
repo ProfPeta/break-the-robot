@@ -54,6 +54,8 @@ export function installAudioGuard(deps: GuardDeps): AudioGuard {
   let armed = false;
   let pausedByHide = false;
   let disposed = false;
+  /** `unlock` has gone through once. A context that starts by itself (autoplay allowed) has not started the music yet. */
+  let unlocked = false;
 
   const onGesture = () => {
     // Called inside the gesture: `unlock` must call ctx.resume() before it awaits anything.
@@ -63,10 +65,10 @@ export function installAudioGuard(deps: GuardDeps): AudioGuard {
     } catch {
       return;
     }
-    void p.then(settle, () => undefined);
+    void p.then(() => { unlocked = true; settle(); }, () => undefined);
   };
   const settle = () => {
-    if (!disposed && deps.ctx().state === 'running') disarm();
+    if (!disposed && unlocked && deps.ctx().state === 'running') disarm();
   };
   const arm = () => {
     if (armed || disposed) return;

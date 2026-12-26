@@ -20,7 +20,7 @@ Pipeline, per STL mesh:
   4. smooth vertex normals: angle-weighted, only across faces within CREASE_DEG of each other
      (vertices are split along creases), then refined with the normals of the ORIGINAL surface
      (same smoothing group only), so curved panels keep their original shading at a fraction of the triangles
-  5. optional cuts (a plane clip with exact edges): the yellow accent band round the chest becomes a
+  5. optional cuts (a plane clip with exact edges): the accent band round the chest becomes a
      second part flagged "overlay"; the head is cut into dome and collar
   6. ambient occlusion baked per vertex: cosine-weighted rays (Embree) from every vertex of the ORIGINAL
      meshes, with all parts of the robot in its standing pose as occluders, a short distance falloff,
@@ -105,7 +105,7 @@ HIDDEN_FROM = {"torso_link": 5}
 LOW_BUDGET_FROM = {"waist_yaw_link": 1}
 
 # (short mesh name, component rank) -> clip planes (normal, offset) keeping n.p >= offset, in the mesh's own frame;
-# the clipped piece becomes the yellow overlay.
+# the clipped piece becomes the accent overlay.
 # Torso shell: a band round the chest, 0.11 m <= z <= 0.18 m in the torso frame (visible from every side).
 ACCENT_CLIP: dict[tuple[str, int], list[tuple[tuple[float, float, float], float]]] = {
     ("torso_link", 0): [((0.0, 0.0, 1.0), 0.11), ((0.0, 0.0, -1.0), -0.18)],

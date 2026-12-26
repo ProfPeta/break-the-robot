@@ -70,6 +70,17 @@ function setup(initial = 'suspended') {
 }
 
 describe('audio unlock', () => {
+  it('a context that starts by itself (autoplay allowed) still waits for a gesture to start the music', async () => {
+    const { guard, ctx, unlocks, gesture, flush } = setup();
+    ctx.set('running');
+    await flush();
+    expect(guard.armed).toBe(true);
+    await gesture('click');
+    await flush();
+    expect(unlocks.n).toBe(1);
+    expect(guard.armed).toBe(false);
+  });
+
   it('listens for every kind of gesture a browser may count (iOS touchend, Chrome pointerup, click, key)', () => {
     const { guard, events } = setup();
     expect(guard.armed).toBe(true);

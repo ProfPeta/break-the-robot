@@ -32,7 +32,7 @@ test('page metadata: language, title, description, theme colour, favicon, no fai
   expect(await page.locator('meta[name=theme-color]').getAttribute('content')).toBe(config.colors.room);
   expect(await page.locator('meta[name=color-scheme]').getAttribute('content')).toBe('dark');
   expect(await page.locator('h1').count()).toBe(1);
-  const icon = page.locator('link[rel=icon]');
+  const icon = page.locator('link[rel=icon][type="image/svg+xml"]');
   // the source says ./favicon.svg (relative, so it works under a subpath); Vite rewrites it for the configured base
   expect(readFileSync('index.html', 'utf8')).toContain('<link rel="icon" href="./favicon.svg" type="image/svg+xml" />');
   const res = await request.get(new URL((await icon.getAttribute('href'))!, page.url()).toString());
@@ -50,17 +50,22 @@ test('colour scheme: the hall looks the same on a system set to light', async ({
   await ctx.close();
 });
 
-test('tab order: Levels, then the nine items; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
+test('tab order: from Start to the nine items, and back to Levels; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
   await open(page);
   const order: string[] = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 9; i++) {
     await page.keyboard.press(TAB(browserName));
     order.push(String(await active(page)));
     const r = await ring(page);
     expect(r.style, `ring on ${order.at(-1)}`).not.toBe('none');
     expect(r.width).toBeGreaterThanOrEqual(2);
   }
-  expect(order).toEqual(['levels-open', 'push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']);
+  expect(order).toEqual(['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']);
+  // Levels comes before the items
+  for (let i = 0; i < 9; i++) await page.keyboard.press(SHIFT_TAB(browserName));
+  expect(await active(page)).toBe('levels-open');
+  expect((await ring(page)).width).toBeGreaterThanOrEqual(2);
+  for (let i = 0; i < 9; i++) await page.keyboard.press(TAB(browserName));
   // one more Tab leaves the page (browser UI) or wraps; the focus is not stuck on the last button
   await page.keyboard.press(TAB(browserName));
   expect(await active(page)).not.toBe('pan');
@@ -96,7 +101,7 @@ test('toggles carry their state: aria-pressed on mute and on the selected item',
 
 test('keyboard only: Tab to an item, Enter selects, arrows aim, Enter applies; Escape and R work', async ({ page, browserName }) => {
   await open(page);
-  for (let i = 0; i < 3; i++) await page.keyboard.press(TAB(browserName)); // levels, push, wind
+  for (let i = 0; i < 2; i++) await page.keyboard.press(TAB(browserName)); // push, wind
   expect(await active(page)).toBe('wind');
   await page.keyboard.press('Enter');
   await expect(page.locator('#items button[data-item="wind"]')).toHaveAttribute('aria-pressed', 'true');

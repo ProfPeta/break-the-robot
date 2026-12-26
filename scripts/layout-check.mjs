@@ -5,19 +5,13 @@
 import { chromium } from 'playwright';
 import { mkdirSync } from 'node:fs';
 
-const out = process.argv[2] ?? '/private/tmp/claude-501/s/325640124344/scratchpad/layout';
+const out = process.argv[2] ?? 'layout-shots';
 const only = process.argv[3];
 mkdirSync(out, { recursive: true });
 const BASE = process.env.BTR_URL ?? 'http://127.0.0.1:5173';
 let HASH = process.env.BTR_CHALLENGE ?? '';
 const SIZES = [[390, 844], [360, 640], [844, 390], [1024, 768], [1440, 900]];
-const LONG = [
-  'Trial 37. Subject encountered a frying pan.',
-  'Pan contacted the subject. Subject then contacted the floor.',
-  'Repeated trials continue. Conclusions remain preliminary.',
-  'Hypothesis supported. Subject is on the floor.',
-  'Challenge not beaten. 123.4 N·s over.',
-];
+const LONG = 'A frying pan from the front. It slipped on the ice and fell to the right.';
 
 const rect = (r) => r && { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height) };
 const overlap = (a, b) => a && b && a.w > 0 && b.w > 0 && a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
@@ -31,7 +25,7 @@ async function touchDrag(cdp, pts) {
   };
 }
 
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 const report = [];
 // a real level-2 challenge link, made the way a player makes it: fall the robot, press "Challenge a friend"
 async function makeHash() {
@@ -43,6 +37,7 @@ async function makeHash() {
   });
   await p.goto(`${BASE}/?hook=1&speed=0.5`);
   await p.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await p.locator('#begin').click();
   await p.waitForTimeout(1800);
   for (let i = 0; i < 6 && (await p.locator('#result').isHidden()); i++) {
     const q = await p.evaluate(() => window.btr.bodyScreen('robot/torso_link'));
@@ -180,6 +175,7 @@ for (const [w, h] of SIZES) {
     if (mode === 'lv') await page.addInitScript(() => localStorage.setItem('btr.progress', JSON.stringify({ v: 1, levels: { 1: { best: 15, stars: 3 } } })));
     await page.goto(`${BASE}/?hook=1&speed=0.5${mode === 'lv' ? '' : '&seed=3'}${mode === 'ch' ? HASH : ''}`);
     await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+    await page.locator('#begin').click();
     await page.waitForTimeout(1800);
     const withChallenge = mode === 'ch';
     const pre = mode === 'free' ? '' : `${mode}-`;
@@ -216,14 +212,10 @@ for (const [w, h] of SIZES) {
     await page.waitForTimeout(350); // the entrance transition (scale 0.95 to 1, 200 ms) must be over before measuring
     await page.waitForTimeout(900);
     await measure(`${pre}4-result`);
-    if (mode === 'lv') await measureDialog(`${pre}4b-select`, '#levels-btn');
+    if (mode === 'lv') await measureDialog(`${pre}4b-select`, '#levels-open');
     // the long report, the share status and the link field: the worst case for the panel
-    await page.evaluate((lines) => {
-      document.querySelector('#r-line').replaceChildren(...lines.map((l) => {
-        const li = document.createElement('li');
-        li.append(Object.assign(document.createElement('span'), { className: 't', textContent: l }));
-        return li;
-      }));
+    await page.evaluate((line) => {
+      document.querySelector('#r-line').textContent = line;
     }, LONG);
     // the share status and the link field, as when the clipboard is refused (what a phone without share does)
     await page.evaluate(() => {

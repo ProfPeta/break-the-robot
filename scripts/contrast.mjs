@@ -5,7 +5,7 @@
 import { chromium } from 'playwright';
 
 const BASE = process.argv[2] ?? 'http://127.0.0.1:5173';
-const browser = await chromium.launch({ channel: 'chrome' });
+const browser = await chromium.launch(process.env.CHROME ? { executablePath: process.env.CHROME } : { channel: 'chrome' });
 
 const pageFn = () => {
   const parse = (s) => {
@@ -41,7 +41,7 @@ const pageFn = () => {
     // effective opacity of the element and its ancestors
     let op = 1;
     for (let n = el; n; n = n.parentElement) op *= Number(getComputedStyle(n).opacity);
-    // background: composite from the element upwards until opaque; fall back to the page (white) and the floor (#f2f2f2)
+    // background: composite from the element upwards until opaque; fall back to the page (--room) and the floor (--floor)
     const layers = [];
     for (let n = el; n; n = n.parentElement) {
       const bg = parse(getComputedStyle(n).backgroundColor);
@@ -50,7 +50,7 @@ const pageFn = () => {
     }
     const compose = (base) => layers.reduceRight((acc, l) => over(l, acc), base);
     const results = [];
-    for (const base of [{ r: 255, g: 255, b: 255, a: 1 }, { r: 235, g: 235, b: 235, a: 1 }]) {
+    for (const base of [{ r: 0x26, g: 0x2c, b: 0x31, a: 1 }, { r: 0x4a, g: 0x4d, b: 0x4f, a: 1 }]) {
       const bg = compose(base);
       const f = over({ ...fg, a: fg.a * op }, bg);
       results.push(ratio(f, bg));
@@ -92,6 +92,7 @@ async function makeHash() {
   }, PROGRESS);
   await p.goto(`${BASE}/?hook=1&speed=0.3`);
   await p.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await p.locator('#begin').click();
   await p.waitForTimeout(1800);
   await pushDown(p);
   await p.locator('#challenge-btn').click();
@@ -107,6 +108,7 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
   const page = await ctx.newPage();
   await page.goto(`${BASE}/?hook=1&seed=3&speed=0.3${HASH}`);
   await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await page.locator('#begin').click();
   await page.waitForTimeout(800);
   note(`${name} start`, await page.evaluate(pageFn));
   await page.keyboard.press('ArrowLeft');
@@ -157,6 +159,7 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
   await page.goto(`${BASE}/?hook=1&seed=3&speed=0.3#c=notavalidlink`);
   await page.reload();
   await page.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+  await page.locator('#begin').click();
   await page.waitForTimeout(500);
   note(`${name} invalid link notice`, await page.evaluate(pageFn));
   await ctx.close();
@@ -168,6 +171,7 @@ for (const [name, vp] of [['desktop', { width: 1440, height: 900 }], ['phone', {
     const pg = await c.newPage();
     await pg.goto(`${BASE}/${url}`);
     await pg.waitForFunction(() => window.btr?.ready, null, { timeout: 120000 });
+    await pg.locator('#begin').click();
     await pg.waitForTimeout(1500);
     return [c, pg];
   };

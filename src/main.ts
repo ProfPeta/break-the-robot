@@ -163,7 +163,7 @@ async function main() {
   const round = new Round(sim);
   const viewer = new Viewer($('app'), sim);
   viewer.renderer.domElement.setAttribute('role', 'img');
-  viewer.renderer.domElement.setAttribute('aria-label', 'A humanoid robot walking in the dark');
+  viewer.renderer.domElement.setAttribute('aria-label', 'A humanoid robot walking in a concrete hall');
   let trial = 0;
   /** The start screen is up: the robot walks behind it. */
   let waiting = true;

@@ -156,8 +156,9 @@ export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMi
 }
 
 /** How far behind the robot the wall stands, and never closer than this. */
-const WALL_Y = 6.5;
-const WALL_MIN = 5;
+const WALL_Y = 10;
+/** The wall stands still. Only a robot that has wandered this close to it (rare: a survivor walking off at an angle) moves it on. */
+const WALL_MIN = 2.5;
 const COLUMN_EVERY = 6;
 
 /** The far side of the hall: a cast concrete wall in panels and a row of columns in front of it. Its parts stay put in the world along the walk. */
@@ -192,14 +193,14 @@ export class Hall {
       float holes = 1.0 - smoothstep(0.018, 0.03, length(hole));
       float lamp = pool(vWp.x) * exp(-pow((vWp.z - 2.2) * 0.5, 2.0));
       diffuseColor.rgb *= clamp(1.0 + cc.z * 1.3 + shade * 0.14, 0.4, 1.6) * (1.0 - 0.6 * max(seam, holes));
-      diffuseColor.rgb *= (0.46 + 0.8 * lamp) * (0.45 + 0.55 * smoothstep(0.0, 0.9, vWp.z)) * (1.0 - 0.75 * smoothstep(3.0, 7.0, vWp.z));`);
+      diffuseColor.rgb *= (0.5 + 0.85 * lamp) * (0.45 + 0.55 * smoothstep(0.0, 0.9, vWp.z)) * (1.0 - 0.75 * smoothstep(3.0, 7.0, vWp.z));`);
     this.wall = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, 12), wallMat);
     this.wall.rotation.x = Math.PI / 2; // faces the camera, -y
     this.wall.position.z = 6;
     const colMat = concrete('column', '#5c5e5f', `
       vec3 cc = concreteAt(vec2(vWp.x + vWp.y, vWp.z) * 1.1);
       diffuseColor.rgb *= clamp(1.0 + cc.z * 1.2, 0.4, 1.6) * (0.4 + 0.6 * smoothstep(0.0, 0.7, vWp.z)) * (1.0 - 0.7 * smoothstep(2.6, 6.0, vWp.z));`);
-    const geo = new THREE.BoxGeometry(0.55, 0.55, 12);
+    const geo = new THREE.BoxGeometry(0.8, 0.8, 12);
     for (let i = -4; i <= 4; i++) {
       const c = new THREE.Mesh(geo, colMat);
       c.position.set(i * COLUMN_EVERY, -1.1, 6);
