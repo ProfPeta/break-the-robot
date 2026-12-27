@@ -39,7 +39,7 @@ const G = 'priority="2" condim="3" contype="1" conaffinity="1"';
 const NONE = 'contype="0" conaffinity="0"';
 
 /** Radius, metres, and mass, kg, of the ball on the cable; the length of the cable. */
-export const SWING = { radius: 0.17, mass: 14, length: 3.2 } as const;
+export const SWING = { radius: 0.17, mass: 22, length: 3.2 } as const;
 
 const SHAPES: { kind: string; count: number; free: boolean; geoms: string }[] = [
   { kind: 'ball', count: 2, free: true, geoms: `<geom ${G} type="sphere" size="0.12" mass="2" friction="0.6 0.005 0.0001" solref="0.04 0.12"/>` },
@@ -56,7 +56,7 @@ const SHAPES: { kind: string; count: number; free: boolean; geoms: string }[] = 
   // a bowling ball: rolls at the feet
   { kind: 'bowl', count: 2, free: true, geoms: `<geom ${G} type="sphere" size="0.108" mass="7" friction="0.5 0.003 0.0005" solref="0.02 0.7"/>` },
   // a wooden crate: dropped in the way
-  { kind: 'crate', count: 3, free: true, geoms: `<geom ${G} type="box" size="0.17 0.17 0.17" mass="9" friction="0.7 0.01 0.001" solref="0.02 1"/>` },
+  { kind: 'crate', count: 3, free: true, geoms: `<geom ${G} type="box" size="0.2 0.2 0.13" mass="24" friction="1 0.01 0.001" solref="0.02 1"/>` },
   // a steel ball on a cable
   { kind: 'swing', count: 1, free: true, geoms: `<geom ${G} type="sphere" size="${SWING.radius}" mass="${SWING.mass}" friction="0.4 0.005 0.0001" solref="0.02 0.6"/>` },
   { kind: 'banana', count: 3, free: false, geoms: `<geom ${NONE} type="ellipsoid" pos="0 0 0.008" size="0.2 0.09 0.008"/>` },
@@ -82,12 +82,13 @@ export function buildWorld(base: string): string {
     i === 0 ? robot : rename(robot, p).replace(/pos="0 0 0\.79"/, `pos="${ROBOT_PARK[i]} 0 50"`).replace(/<body /g, '<body gravcomp="1" '),
   ).join('\n');
   let x = 100;
-  const items = SHAPES.flatMap((s) => Array.from({ length: s.count }, (_, k) => (s.free ? free : placed)(s.kind, k, (x += 3), s.geoms))).join('\n');
+  const at: Record<string, number> = {};
+  const items = SHAPES.flatMap((s) => Array.from({ length: s.count }, (_, k) => (s.free ? free : placed)(s.kind, k, (at[`${s.kind}_${k}`] = x += 3), s.geoms))).join('\n');
   return `${base.slice(0, base.indexOf('<size'))}
   ${base.slice(base.indexOf('<statistic'), from)}
   ${robots}
   ${items}
-  <body name="swing_top" pos="0 0 50" mocap="true"/>
+  <body name="swing_top" pos="${at['swing_0']} 0 ${50 + SWING.length}" mocap="true"/>
   </worldbody>
   <contact>${all(excludes)}</contact>
   <equality><connect name="swing_cable" body1="item_swing_0" body2="swing_top" anchor="0 0 ${SWING.length}" active="false" solref="0.01 1"/></equality>

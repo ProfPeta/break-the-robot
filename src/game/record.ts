@@ -33,7 +33,7 @@ export interface RoundRecord {
  * Record a finished round. Call it once `round.finished` is true: the final hash is the state the live
  * loop stopped on, and the replay stops at exactly the same step. Throws if the round is still going.
  */
-export function recordOf(round: Round, sim: Sim, version: string = config.version): RoundRecord {
+export function recordOf(round: Round, sim: Sim, version: string = sim.physics === 1 ? config.legacyVersion : config.version): RoundRecord {
   if (!round.finished) throw new Error('recordOf: the round is not finished yet');
   return {
     v: version,

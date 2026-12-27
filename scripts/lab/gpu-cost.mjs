@@ -10,10 +10,9 @@ console.log(JSON.stringify(await p.evaluate(async()=>{
  const o={};o.full=t();
  v.floorMesh.visible=false;o.noFloor=t();v.floorMesh.visible=true;
  v.hall.object.visible=false;o.noHall=t();v.hall.object.visible=true;
- v.shadowCatcher.visible=false;o.noCatcher=t();v.shadowCatcher.visible=true;
  v.sun.light.castShadow=false;t(2);o.noShadow=t();v.sun.light.castShadow=true;t(2);
  const dm=v.drawMirror;v.drawMirror=()=>{};o.noMirrorPass=t();v.drawMirror=dm;
  const vis=v.bodies.map(x=>x.visible);const d=v.draw.bind(v);
- const rob=v.bodies.map(x=>x.children.slice());v.bodies.forEach(x=>x.clear());o.noRobot=t();v.bodies.forEach((x,i)=>x.add(...rob[i]));
+ const rb=v.robots.splice(0);rb.forEach(q=>[...q.full,q.coarse].forEach(m=>m.visible=false));o.noRobot=t();v.robots.push(...rb);
  r.setPixelRatio(1);v.resize();o.dpr1=t();
  return o;}),null,1));await b.close();

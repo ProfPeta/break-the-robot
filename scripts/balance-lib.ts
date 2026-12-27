@@ -1,7 +1,7 @@
 /** Shared pieces of the balance tools: scenarios, random and greedy item choices, trial evaluation. */
 import { config } from '../src/config';
 import { costOf, type NewIntervention } from '../src/game/round';
-import { pushOf, windOf, placeOf, vacuumOf, throwOf, type ItemId } from '../src/game/items';
+import { pushOf, windOf, placeOf, vacuumOf, throwOf, type ItemId, type ThrownId } from '../src/game/items';
 import { Rng } from '../src/sim/rng';
 import type { Sim, SimInput, SimSnapshot } from '../src/sim/sim';
 
@@ -67,7 +67,7 @@ export function randomUse(item: ItemId, r: Robot, rng: Rng): NewIntervention {
     default: {
       const lead = rng.range(-0.1, 0.35);
       const target: [number, number, number] = [r.x + lead, r.y + rng.range(-0.08, 0.08), rng.range(0.25, 1.0)];
-      return throwOf(item, target, dirOf(rng.range(0, TAU)));
+      return throwOf(item as ThrownId, target, dirOf(rng.range(0, TAU)));
     }
   }
 }

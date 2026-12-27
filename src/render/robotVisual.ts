@@ -1,5 +1,6 @@
 /**
- * The robot's real visual meshes (decimated and split into materials by tools/make_visual_meshes.py, ~97k triangles, ~1.7 MB)
+ * The robot's real visual meshes (decimated and split into materials by tools/make_visual_meshes.py, thinned out by
+ * scripts/simplify-robot.mjs)
  * and the materials they are drawn with. Loaded once and cached; every Viewer (the game and the offscreen video one)
  * shares the parsed data. Bodies are addressed by the sim's body NAME, never by index.
  *
@@ -27,6 +28,9 @@ interface Part {
   normalOffset: number;
   aoOffset: number;
   indexOffset: number;
+  /** A second, very coarse index list over the same vertices (scripts/simplify-robot.mjs). */
+  coarseOffset: number;
+  coarseTriangles: number;
 }
 
 export interface RobotVisualData {
@@ -47,7 +51,7 @@ export function loadRobotVisual(): Promise<RobotVisualData | null> {
       const [manifestRes, binRes] = await Promise.all([fetch(`${base}model/g1_visual.json`), fetch(`${base}model/g1_visual.bin`)]);
       if (!manifestRes.ok || !binRes.ok) throw new Error('visual meshes not found');
       const manifest = (await manifestRes.json()) as { version: number; triangles: number; bodies: Record<string, Part[]> };
-      if (manifest.version !== 2) throw new Error('unknown visual mesh version');
+      if (manifest.version !== 3) throw new Error('unknown visual mesh version');
       cached = { bodies: manifest.bodies, buffer: await binRes.arrayBuffer(), triangles: manifest.triangles };
       return cached;
     } catch (e) {
@@ -106,54 +110,67 @@ export function robotMaterials(renderer: THREE.WebGLRenderer): RobotMaterials {
   return made;
 }
 
+/** Everything that is drawn of one robot. `full` is what the camera sees, `coarse` casts the shadow and shows in the floor. */
+export interface RobotMeshes {
+  full: THREE.SkinnedMesh[];
+  coarse: THREE.SkinnedMesh;
+}
+
+interface Merged {
+  full: { geometry: THREE.BufferGeometry; material: MaterialName }[];
+  coarse: THREE.BufferGeometry;
+}
+let merged: Merged | null = null;
+/** The bodies in the order of the bones, without the robot's prefix. */
+let boneNames: string[] = [];
+
 /**
- * One mesh per material for a body: its parts are merged (local transform baked in), so a body costs a few draw calls.
+ * The robot as one mesh per material, whatever number of bodies it has. Its parts stay rigid: every vertex follows exactly one
+ * bone, its body, so the whole robot costs a handful of draw calls. The geometry is shared by all robots and all viewers.
  */
-export function buildBodyMeshes(data: RobotVisualData, bodyName: string, materials: RobotMaterials): THREE.Mesh[] {
-  const parts = data.bodies[bodyName];
-  if (!parts) return [];
-  const groups = new Map<string, { material: THREE.Material; parts: Part[]; shadow: boolean }>();
-  const add = (key: string, material: THREE.Material, shadow: boolean, p: Part) => {
-    const g = groups.get(key);
-    if (g) g.parts.push(p);
-    else groups.set(key, { material, parts: [p], shadow });
-  };
-  for (const p of parts) add(p.mat, materials[p.mat], !p.overlay, p);
-  const meshes: THREE.Mesh[] = [];
+function merge(data: RobotVisualData): Merged {
+  if (merged) return merged;
+  boneNames = Object.keys(data.bodies);
+  const groups = new Map<MaterialName, { p: Part; bone: number }[]>();
+  boneNames.forEach((name, bone) => {
+    for (const p of data.bodies[name]!) {
+      const g = groups.get(p.mat);
+      if (g) g.push({ p, bone });
+      else groups.set(p.mat, [{ p, bone }]);
+    }
+  });
   const q = new THREE.Quaternion();
   const m = new THREE.Matrix4();
   const nm = new THREE.Matrix3();
   const v = new THREE.Vector3();
   const one = new THREE.Vector3(1, 1, 1);
   const at = new THREE.Vector3();
-  for (const group of groups.values()) {
-    const list = group.parts;
-    const nv = list.reduce((s, p) => s + p.vertices, 0);
-    const nt = list.reduce((s, p) => s + p.triangles, 0);
+  const build = (list: { p: Part; bone: number }[], coarse: boolean): THREE.BufferGeometry => {
+    const tris = (p: Part) => (coarse ? p.coarseTriangles : p.triangles);
+    const nv = list.reduce((s, x) => s + x.p.vertices, 0);
     const positions = new Float32Array(3 * nv);
-    const normals = new Float32Array(3 * nv);
+    const normals = new Int8Array(4 * nv);
     const ao = new Uint8Array(nv);
-    const indices = new Uint16Array(3 * nt);
+    const bones = new Uint8Array(4 * nv);
+    const weights = new Uint8Array(4 * nv);
+    const indices = new Uint32Array(3 * list.reduce((s, x) => s + tris(x.p), 0));
     let vo = 0;
     let io = 0;
-    for (const p of list) {
+    for (const { p, bone } of list) {
       const qpos = new Int16Array(data.buffer, p.posOffset, 3 * p.vertices);
       const qnrm = new Int8Array(data.buffer, p.normalOffset, 3 * p.vertices);
       ao.set(new Uint8Array(data.buffer, p.aoOffset, p.vertices), vo);
-      const idx = new Uint16Array(data.buffer, p.indexOffset, 3 * p.triangles);
+      const idx = new Uint16Array(data.buffer, coarse ? p.coarseOffset : p.indexOffset, 3 * tris(p));
       q.set(p.quat[1], p.quat[2], p.quat[3], p.quat[0]);
       m.compose(at.set(...p.pos), q, one);
       nm.getNormalMatrix(m);
       for (let i = 0; i < p.vertices; i++) {
         for (let k = 0; k < 3; k++) v.setComponent(k, p.min[k]! + ((qpos[3 * i + k]! + 32768) / 65535) * p.size[k]!);
-        v.applyMatrix4(m);
-        positions[3 * (vo + i)] = v.x;
-        positions[3 * (vo + i) + 1] = v.y;
-        positions[3 * (vo + i) + 2] = v.z;
-        v.set(qnrm[3 * i]! / 127, qnrm[3 * i + 1]! / 127, qnrm[3 * i + 2]! / 127).applyMatrix3(nm).normalize();
-        normals[3 * (vo + i)] = v.x;
-        normals[3 * (vo + i) + 1] = v.y;
-        normals[3 * (vo + i) + 2] = v.z;
+        v.applyMatrix4(m).toArray(positions, 3 * (vo + i));
+        v.set(qnrm[3 * i]! / 127, qnrm[3 * i + 1]! / 127, qnrm[3 * i + 2]! / 127).applyMatrix3(nm).normalize().multiplyScalar(127);
+        normals.set([Math.round(v.x), Math.round(v.y), Math.round(v.z), 0], 4 * (vo + i));
+        bones[4 * (vo + i)] = bone;
+        weights[4 * (vo + i)] = 255;
       }
       for (let i = 0; i < idx.length; i++) indices[io + i] = idx[i]! + vo;
       vo += p.vertices;
@@ -161,14 +178,41 @@ export function buildBodyMeshes(data: RobotVisualData, bodyName: string, materia
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(normals, 4, true));
     geo.setAttribute('aoAttr', new THREE.BufferAttribute(ao, 1, true));
+    geo.setAttribute('skinIndex', new THREE.BufferAttribute(bones, 4));
+    geo.setAttribute('skinWeight', new THREE.BufferAttribute(weights, 4, true));
     geo.setIndex(new THREE.BufferAttribute(indices, 1));
-    geo.computeBoundingSphere();
-    const mesh = new THREE.Mesh(geo, group.material);
-    mesh.castShadow = group.shadow && group.material !== materials.metal;
+    return geo;
+  };
+  // the coarse one is a single mesh; thin chrome and the band round the waist would only add noise to a shadow
+  const solid = [...groups].filter(([k]) => k !== 'accent' && k !== 'metal').flatMap(([, l]) => l);
+  merged = { full: [...groups].map(([material, list]) => ({ material, geometry: build(list, false) })), coarse: build(solid, true) };
+  return merged;
+}
+
+/** A robot whose bones are the given bodies. `boneOf` finds the body by its name without the robot's prefix. */
+export function buildRobot(data: RobotVisualData, boneOf: (name: string) => THREE.Bone, materials: RobotMaterials): RobotMeshes {
+  const parts = merge(data);
+  const bones = boneNames.map((n) => boneOf(n.replace('robot/', '')));
+  // vertices are in the frame of their body, so the bind pose is the identity
+  const skeleton = new THREE.Skeleton(bones, bones.map(() => new THREE.Matrix4()));
+  const make = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+    const mesh = new THREE.SkinnedMesh(geometry, material);
+    mesh.bindMode = THREE.DetachedBindMode;
+    mesh.bind(skeleton, new THREE.Matrix4());
+    mesh.frustumCulled = false; // it is always in view, and its bounds follow the bones
+    mesh.matrixAutoUpdate = false;
+    return mesh;
+  };
+  const full = parts.full.map((g) => {
+    const mesh = make(g.geometry, materials[g.material]);
+    mesh.castShadow = false;
     mesh.receiveShadow = true;
-    meshes.push(mesh);
-  }
-  return meshes;
+    return mesh;
+  });
+  const coarse = make(parts.coarse, materials.graphite);
+  coarse.castShadow = true;
+  coarse.visible = false;
+  return { full, coarse };
 }

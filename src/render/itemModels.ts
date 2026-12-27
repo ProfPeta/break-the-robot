@@ -11,6 +11,7 @@
  */
 import * as THREE from 'three';
 import { config } from '../config';
+import { SWING } from '../sim/world';
 import { metal } from './forceShader';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
@@ -18,8 +19,8 @@ import {
   type RGB, type V3,
 } from './itemGeom';
 
-export type ItemKind = 'ball' | 'cake' | 'fish' | 'pan' | 'vacuum' | 'banana' | 'ice';
-export const ITEM_KINDS: readonly ItemKind[] = ['ball', 'cake', 'fish', 'pan', 'vacuum', 'banana', 'ice'];
+export type ItemKind = 'ball' | 'cake' | 'fish' | 'pan' | 'vacuum' | 'banana' | 'ice' | 'bowl' | 'crate' | 'bar' | 'jack' | 'swing';
+export const ITEM_KINDS: readonly ItemKind[] = ['ball', 'cake', 'fish', 'pan', 'vacuum', 'banana', 'ice', 'bowl', 'crate', 'bar', 'jack', 'swing'];
 
 interface Layer {
   part: Part;
@@ -754,8 +755,94 @@ function buildIce(): Built {
 
 // ------------------------------------------------------------------------------------------------------------------
 
+// ------------------------------------------------------------------------------------------------------------------
+// The heavy tools: a bowling ball, a crate, a trip bar, a floor jack and a weight on a cable
+// ------------------------------------------------------------------------------------------------------------------
+
+function buildBowl(): Built {
+  const b = new Builder();
+  const R = 0.108;
+  const DARK = rgb('#3a4045');
+  b.add(gloss, sphere(R, R, R, (p) => mixc(DARK, rgb('#5c6369'), 0.5 + 0.5 * Math.sin(p[0] * 38 + 5 * Math.sin(p[1] * 21) + p[2] * 27)), 48, 25));
+  // three finger holes: dark discs that follow the surface
+  for (const [ax, ay] of [[0.24, 0.1], [0.24, -0.1], [-0.12, 0]] as const) {
+    const n = new THREE.Vector3(Math.sin(ax), Math.sin(ay), Math.cos(ax) * Math.cos(ay)).normalize();
+    const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+    const m = new THREE.Matrix4().compose(n.multiplyScalar(R - 0.0012), q, new THREE.Vector3(1, 1, 1));
+    b.add(matte, lathe([[0, 0.0018, rgb('#14171a')], [0.011, 0.0018, rgb('#14171a')], [0.013, 0.0014, rgb('#8b9298')], [0.0135, 0, rgb('#5c6369')]], 18, undefined, { flip: true }).transform(m));
+  }
+  return b.done();
+}
+
+/** Boards with gaps, a frame round every face and bolts in the corners. */
+function buildCrate(): Built {
+  const b = new Builder();
+  const [X, Y, Z] = [0.2, 0.2, 0.13];
+  const boards = new Part();
+  boards.box(0, 0, 0, X - 0.012, Y - 0.012, Z - 0.012, rgb('#4a5056'));
+  const board = (k: number) => shade(rgb('#9aa1a7'), 0.86 + 0.2 * hash2(k, 7));
+  let n = 0;
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const z = (i - 1) * (Z * 0.62);
+      boards.box(0, s * (Y - 0.008), z, X - 0.004, 0.006, Z * 0.29, board(n++));
+      boards.box(s * (X - 0.008), 0, z, 0.006, Y - 0.004, Z * 0.29, board(n++));
+    }
+    for (let i = 0; i < 4; i++) boards.box((i - 1.5) * (X * 0.49), 0, s * (Z - 0.007), X * 0.23, Y - 0.004, 0.005, board(n++));
+  }
+  b.add(matte, boards);
+  const frame = new Part();
+  const F = rgb('#c3c8cc');
+  const w = 0.017;
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) frame.box(sx * (X - w), sy * (Y - w), 0, w, w, Z, F);
+  for (const sz of [-1, 1]) for (const s of [-1, 1]) {
+    frame.box(0, s * (Y - w / 2), sz * (Z - w), X - 2 * w, w / 2, w, F);
+    frame.box(s * (X - w / 2), 0, sz * (Z - w), w / 2, Y - 2 * w, w, F);
+  }
+  for (const sx of [-1, 1]) for (const sy of [-1, 1]) for (const sz of [-1, 1]) frame.box(sx * (X - w), sy * Y, sz * (Z - w), 0.005, 0.0022, 0.005, rgb('#5c6369'));
+  b.add(gloss, frame);
+  return b.done();
+}
+
+function buildBar(): Built {
+  const b = new Builder();
+  const STEEL = rgb('#c3c8cc'), FOOT = rgb('#5c6369');
+  b.add(gloss, tube([[0, -0.6, 0.11], [0, -0.2, 0.11], [0, 0.2, 0.11], [0, 0.6, 0.11]], [0.02, 0.02, 0.02, 0.02], 20, STEEL));
+  for (const s of [-1, 1]) {
+    b.add(matte, new Part().box(0, s * 0.56, 0.006, 0.09, 0.06, 0.006, FOOT));
+    b.add(matte, new Part().box(0, s * 0.56, 0.055, 0.014, 0.014, 0.045, FOOT));
+    b.add(gloss, tube([[0, s * 0.53, 0.11], [0, s * 0.59, 0.11]], [0.029, 0.029], 20, rgb('#868d93')));
+  }
+  return b.done();
+}
+
+function buildJack(): Built {
+  const b = new Builder();
+  const EDGE = rgb('#5c6369'), TOP = rgb('#aeb4ba');
+  b.add(matte, new Part().box(0, 0, 0.003, 0.2, 0.2, 0.003, EDGE));
+  b.add(gloss, new Part().box(0, 0, 0.0085, 0.178, 0.178, 0.0035, TOP));
+  // a tread of short ribs
+  const ribs = new Part();
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 6; j++) {
+    ribs.append(new Part().box(0, 0, 0, 0.013, 0.0028, 0.001, rgb('#dfe3e6')).transform(M((i - 2.5) * 0.054, (j - 2.5) * 0.054, 0.0128, 0, 0, (i + j) % 2 ? 0.785 : -0.785)));
+  }
+  b.add(gloss, ribs);
+  return b.done();
+}
+
+/** The weight, with the cable that reaches up out of the picture. The body's own z axis runs along the cable. */
+function buildSwing(): Built {
+  const b = new Builder();
+  const { radius: R, length: L } = SWING;
+  b.add(gloss, sphere(R, R, R, (p) => shade(rgb('#868d93'), Math.abs(p[2]) < 0.012 ? 0.7 : 0.94 + 0.1 * hash2(p[0] * 60, p[1] * 60)), 48, 27));
+  b.add(matte, tube([[0, 0, R - 0.012], [0, 0, R + 0.03]], [0.05, 0.034], 20, rgb('#5c6369')));
+  b.add(matte, tube([[0, 0, R + 0.02], [0, 0, L * 0.5], [0, 0, L]], [0.009, 0.009, 0.009], 8, rgb('#5c6369')));
+  return b.done();
+}
+
 const BUILDERS: Record<ItemKind, () => Built> = {
   ball: buildBall, cake: buildCake, fish: buildFish, pan: buildPan, vacuum: buildVacuum, banana: buildBanana, ice: buildIce,
+  bowl: buildBowl, crate: buildCrate, bar: buildBar, jack: buildJack, swing: buildSwing,
 };
 const cache = new Map<ItemKind, Cached>();
 

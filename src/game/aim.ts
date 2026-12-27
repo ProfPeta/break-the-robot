@@ -13,7 +13,8 @@ import { pressureColor, scaleOf } from '../render/pressure';
 import type { Viewer } from '../render/viewer';
 import type { Sim } from '../sim/sim';
 import { strength01, pickBone, screenDirAt, worldDirAt, type Bone, type Projector, type Pt, type V3 } from './aimMath';
-import { ITEM_GESTURE, placeOf, pushOf, throwOf, throwPath, throwTime, vacuumOf, windOf, type ItemId } from './items';
+import { ITEM_GESTURE, bowlOf, placeOf, pushOf, swingOf, throwOf, throwPath, throwTime, vacuumOf, windOf, type ItemId, type PlacedId, type ThrownId } from './items';
+import { ROBOT_PREFIX } from '../sim/world';
 import { keyboardIntervention } from './keyboard';
 import type { NewIntervention } from './round';
 
@@ -435,7 +436,7 @@ export class Aim {
     if (p.gesture === 'tap-floor') {
       const g = this.viewer.screenToGround(at.x, at.y, 0);
       if (!g) return { iv: null, marker: at, note: 'Tap the floor', noteAt: at };
-      return { iv: placeOf(p.item as 'banana' | 'ice', g.x, g.y, 0), marker: at, label: costLabel(p.item) };
+      return { iv: placeOf(p.item as PlacedId, g.x, g.y, 0), marker: at, label: costLabel(p.item) };
     }
     const v: Pt = { x: at.x - p.x, y: at.y - p.y };
     const px = len(v);
@@ -446,7 +447,7 @@ export class Aim {
     if (!A) return { iv: null, note: 'Press on the floor', noteAt: at };
     // a throw leads a walking robot, so it lands where the robot will be
     const lead = p.gesture === 'drag-aim' && p.target?.follow ? this.velocity() : ([0, 0] as [number, number]);
-    const T = p.gesture === 'drag-aim' ? throwTime(p.item as 'ball' | 'cake' | 'fish' | 'pan') : 0;
+    const T = p.gesture === 'drag-aim' ? throwTime(p.item as ThrownId) : 0;
     const A2: V3 = [A[0] + lead[0] * T, A[1] + lead[1] * T, A[2]];
     const tail = this.screenOf(p.gesture === 'drag-aim' ? A2 : A);
     const capped = px > full ? { x: (v.x / px) * full, y: (v.y / px) * full } : v;
@@ -465,10 +466,10 @@ export class Aim {
         base.iv = windOf(dir);
         break;
       case 'drag-floor':
-        base.iv = vacuumOf(A[0], A[1], dir);
+        base.iv = (p.item === 'bowl' ? bowlOf : p.item === 'swing' ? swingOf : vacuumOf)(A[0], A[1], dir);
         break;
       case 'drag-aim': {
-        base.iv = throwOf(p.item as 'ball' | 'cake' | 'fish' | 'pan', A, dir, lead);
+        base.iv = throwOf(p.item as ThrownId, A, dir, lead);
         base.path = throwPath(base.iv).map((w) => this.screenOf(w));
         break;
       }
@@ -501,9 +502,11 @@ export class Aim {
         return { iv, arrow: arrowAt(torso, iv.dir, 0.7), label: costLabel('wind') };
       case 'place':
         return { iv, marker: this.screenOf([iv.x, iv.y, 0]), label: costLabel(iv.item) };
-      case 'vacuum': {
+      case 'vacuum':
+      case 'bowl':
+      case 'swing': {
         const w: V3 = [iv.x, iv.y, 0];
-        return { iv, ring: this.screenOf(w), arrow: arrowAt(w, iv.heading, 0.7), label: costLabel('vacuum') };
+        return { iv, ring: this.screenOf(w), arrow: arrowAt(w, iv.heading, 0.7), label: costLabel(iv.kind) };
       }
       case 'throw': {
         const path = throwPath(iv).map((w) => this.screenOf(w));

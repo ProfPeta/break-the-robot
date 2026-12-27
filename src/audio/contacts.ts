@@ -22,8 +22,9 @@
  * Geoms are mapped to bodies by name (`terrain`, `robot/...`, `item_<kind>_<k>`), never by index.
  */
 import type { Sim } from '../sim/sim';
+import { robotOf } from '../sim/world';
 
-export type ItemKind = 'ball' | 'cake' | 'fish' | 'pan' | 'vacuum' | 'banana' | 'ice';
+export type ItemKind = 'ball' | 'cake' | 'fish' | 'pan' | 'vacuum' | 'banana' | 'ice' | 'bowl' | 'crate' | 'bar' | 'jack' | 'swing';
 export type ContactPair =
   | 'foot-floor'
   | 'robot-floor'
@@ -94,12 +95,12 @@ const CONTROL_DT = 0.02;
 type Side = 'left' | 'right';
 type Geo =
   | { kind: 'floor' }
-  | { kind: 'robot'; foot: boolean; side?: Side }
+  | { kind: 'robot'; robot: number; foot: boolean; side?: Side }
   | { kind: 'item'; item: ItemKind; slot: number }
   | { kind: 'other' };
 
 const ITEM_BODY = /^item_([a-z]+)_(\d+)$/;
-const ITEM_KINDS: readonly string[] = ['ball', 'cake', 'fish', 'pan', 'vacuum', 'banana', 'ice'];
+const ITEM_KINDS: readonly string[] = ['ball', 'cake', 'fish', 'pan', 'vacuum', 'banana', 'ice', 'bowl', 'crate', 'bar', 'jack', 'swing'];
 
 interface Params {
   /** Smallest total normal force that counts as a contact event, in N. */
@@ -176,9 +177,9 @@ function classify(sim: Sim, st: ContactState): void {
     const n = names[b]!;
     const item = ITEM_BODY.exec(n);
     if (n === 'terrain' || m.geom_type[g] === 0) geo.push({ kind: 'floor' });
-    else if (n.startsWith('robot/')) {
+    else if (robotOf(n) >= 0) {
       const foot = n.endsWith('_ankle_roll_link');
-      geo.push({ kind: 'robot', foot, side: foot ? (n.includes('/left_') ? 'left' : 'right') : undefined });
+      geo.push({ kind: 'robot', robot: robotOf(n), foot, side: foot ? (n.includes('/left_') ? 'left' : 'right') : undefined });
     } else if (item && ITEM_KINDS.includes(item[1]!)) {
       geo.push({ kind: 'item', item: item[1] as ItemKind, slot: Number(item[2]) });
     } else geo.push({ kind: 'other' });
@@ -210,7 +211,7 @@ function slideKind(a: Geo, b: Geo): keyof SlideLevels | null {
   const other = a.kind === 'floor' ? b : a;
   if (floor) {
     if (other.kind === 'robot') return 'drag';
-    if (other.kind === 'item') return other.item === 'vacuum' ? 'vacuum' : other.item === 'ball' ? null : 'scrape';
+    if (other.kind === 'item') return other.item === 'vacuum' ? 'vacuum' : other.item === 'ball' || other.item === 'bowl' || other.item === 'swing' ? null : 'scrape';
     return null;
   }
   const robot = a.kind === 'robot' ? a : b.kind === 'robot' ? b : null;
@@ -303,7 +304,11 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
     const b1 = geomBody[g1]!, b2 = geomBody[g2]!;
 
     // Sliding: tangential relative velocity at the contact point, now.
-    const sk = slideKind(ga, gb);
+    let sk = slideKind(ga, gb);
+    if (sk === 'drag' && sim.underfoot.length) {
+      const u = sim.underfoot.find((x) => x.body === b1 || x.body === b2);
+      if (u && u.item !== 'jack') sk = u.item;
+    }
     if (sk) {
       pointVelocity(rootId, cvel, subCom, b1, pos, va);
       pointVelocity(rootId, cvel, subCom, b2, pos, vb);
@@ -330,7 +335,7 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
       foot = robot.foot;
       side = robot.side;
       pair = foot ? 'foot-floor' : 'robot-floor';
-      key = foot ? `foot-floor:${side}` : 'robot-floor';
+      key = `${pair}:${robot.robot}${side ?? ''}`;
       pk = foot ? 'foot' : 'robot-floor';
     } else if (floor && it) {
       item = it.item;
@@ -350,7 +355,8 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
       pk = 'robot-robot';
     }
     if (!pair) continue;
-    if (robot && (floor || it)) touching.push({ body: ga.kind === 'robot' ? b1 : b2, foot: robot.foot, item: it?.item ?? null, slot: it?.slot ?? -1, force, pos: [pos[0]!, pos[1]!, pos[2]!] });
+    const on = floor && robot?.foot ? sim.underfoot.find((x) => x.body === b1 || x.body === b2) : undefined;
+    if (robot && (floor || it)) touching.push({ body: ga.kind === 'robot' ? b1 : b2, foot: robot.foot, item: it?.item ?? on?.item ?? null, slot: it?.slot ?? on?.slot ?? -1, force, pos: [pos[0]!, pos[1]!, pos[2]!] });
 
     // Closing speed before this step (previous end-of-step velocities at this point).
     let speed = 0;
@@ -435,6 +441,14 @@ export function extractContactEvents(sim: Sim, prev: ContactState): ContactFrame
     if (rest.side === undefined) delete rest.side;
     rest.impulse = rest.normalForce * CONTROL_DT;
     out.push(rest);
+  }
+  // a foot has just come down on a peel or on ice: nothing collides there, so the simulation says it
+  if (prev.ready && tick > WARMUP_TICKS) {
+    for (const u of sim.underfoot) {
+      if (!u.fresh || u.item === 'jack') continue;
+      const x = d.xpos as Float64Array;
+      out.push({ pair: `robot-item:${u.item}`, item: u.item, normalForce: 250, relativeSpeed: 0.8, impulse: 5, pos: [x[3 * u.body]!, x[3 * u.body + 1]!, 0], tick });
+    }
   }
   prev.ready = true;
   return { events: out, slide, touching };

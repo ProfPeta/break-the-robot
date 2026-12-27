@@ -150,6 +150,8 @@ interface Robot {
 }
 /** Physics 2: a peel under a foot. It travels with the sole until it has gone far enough. */
 interface Peel { slot: number; robot: number; foot: number; left: number }
+/** Physics 2: a foot that stands on something in this control step (nothing touches there, so there is no contact to read). */
+export interface Underfoot { item: 'banana' | 'ice' | 'jack'; slot: number; body: number; fresh: boolean }
 /** Physics 2: a jack that has been stepped on. */
 interface Lift { slot: number; body: number; left: number }
 
@@ -184,18 +186,19 @@ const SWING_SIN_HALF = 0.42261826174069944;
 const SWING_COS_HALF = 0.9063077870366499;
 
 /** Physics 2: grip left to a foot on a peel and on ice (sliding friction). */
-const PEEL_GRIP = 0.03;
-const ICE_GRIP = 0.07;
+const PEEL_GRIP = 0.02;
+const ICE_GRIP = 0.03;
 /** Half-sizes of the patches, metres, with a little room for the sole. */
 const PEEL_HALF = [0.2, 0.12] as const;
 const ICE_HALF = [0.37, 0.3] as const;
 /** Height of the ankle below which a foot counts as standing, metres. */
 const SOLE_Z = 0.075;
 /** Control steps a peel stays under the sole that stepped on it. */
-const PEEL_TICKS = 40;
+const PEEL_TICKS = 120;
 /** The piston of a jack: newtons, control steps. */
 const JACK_FORCE = 900;
 const JACK_TICKS = 6;
+const JACK_UP = 0.05;
 /** Free-running speed of the motors, rad/s: they lose their torque on the way there, as real ones do. */
 const motorSpeed = (joint: string): number => (/knee|hip_roll/.test(joint) ? 20 : /hip|waist_yaw/.test(joint) ? 32 : /wrist_(pitch|yaw)/.test(joint) ? 22 : 37);
 /** Pose a falling robot folds into for a moment: knees and elbows bent, arms in front of it. Same order as JOINT_NAMES. */
@@ -208,6 +211,8 @@ const BRACE_GAIN = 0.35;
 const BRACE_TICKS = 45;
 /** Tilt from which physics 2 gives up balancing (cos 58 degrees); the fall itself is still called at 70. */
 const COS_LOST = 0.53;
+
+export { JACK_FORCE };
 
 export class Sim {
   readonly model: MjModel;
@@ -238,6 +243,8 @@ export class Sim {
   /** Peels and jacks that have done their work, as "kind:slot". */
   private spent = new Set<string>();
   private swingOn = 0;
+  /** What the feet stand on now. Read by the light and the sounds; it is worked out anew every step. */
+  underfoot: Underfoot[] = [];
   private tickCount = 0;
   private seedValue = 0;
   private readonly free = new Map<FreeItem, Slot[]>();
@@ -428,6 +435,7 @@ export class Sim {
     this.peels = [];
     this.lifts = [];
     this.spent.clear();
+    this.underfoot = [];
     this.swingOn = 0;
     this.nextSlot = {};
     this.tickCount = 0;
@@ -466,7 +474,7 @@ export class Sim {
         break;
       case 'place': {
         if (input.item === 'crate') {
-          this.launch(this.free.get('crate')![this.takeSlot('crate')]!, [input.x, input.y, 0.55], input.quat, [0, 0, 0], [0, 0, 0]);
+          this.launch(this.free.get('crate')![this.takeSlot('crate')]!, [input.x, input.y, 0.5], input.quat, [0, 0, 0], [0, 0, 0]);
           break;
         }
         const slot = this.takeSlot(input.item);
@@ -602,6 +610,9 @@ export class Sim {
 
   /** Physics 2: how much grip each foot has where it stands, peels that travel with a sole, and jacks. */
   private ground(): void {
+    const was = new Set(this.underfoot.map((u) => `${u.item}:${u.slot}:${u.body}`));
+    this.underfoot = [];
+    const on = (item: Underfoot['item'], slot: number, body: number) => this.underfoot.push({ item, slot, body, fresh: !was.has(`${item}:${slot}:${body}`) });
     const { model, data } = this;
     const friction = model.geom_friction;
     const xpos = data.xpos;
@@ -630,7 +641,10 @@ export class Sim {
         if (peel) {
           grip = PEEL_GRIP;
           const id = bananas[peel.slot]!;
-          if (standing) mpos.set([x, y], 3 * id);
+          if (standing) {
+            mpos.set([x, y], 3 * id);
+            on('banana', peel.slot, f.body);
+          }
           if (--peel.left <= 0) this.peels = this.peels.filter((p) => p !== peel);
         } else if (standing) {
           bananas.forEach((id, slot) => {
@@ -638,12 +652,19 @@ export class Sim {
             this.spent.add(`banana:${slot}`);
             this.peels.push({ slot, robot: i, foot: side, left: PEEL_TICKS });
             grip = PEEL_GRIP;
+            on('banana', slot, f.body);
           });
-          if (ices.some((id) => inside(id, x, y, ...ICE_HALF))) grip = Math.min(grip, ICE_GRIP);
+          ices.forEach((id, slot) => {
+            if (!inside(id, x, y, ...ICE_HALF)) return;
+            grip = Math.min(grip, ICE_GRIP);
+            on('ice', slot, f.body);
+          });
           jacks.forEach((id, slot) => {
             if (this.spent.has(`jack:${slot}`) || !inside(id, x, y, 0.2, 0.2)) return;
             this.spent.add(`jack:${slot}`);
             this.lifts.push({ slot, body: f.body, left: JACK_TICKS });
+            mpos[3 * id + 2] = JACK_UP; // the plate stays up, to be seen
+            on('jack', slot, f.body);
           });
         }
         for (const g of f.geoms) friction[3 * g] = grip;
@@ -822,6 +843,7 @@ export class Sim {
       this.lifts = x.lifts.map((l) => ({ ...l }));
       this.spent = new Set(x.spent);
       this.swingOn = x.swing;
+      this.underfoot = [];
       data.eq_active[0] = x.swing;
     }
     this.tickCount = s.tick;

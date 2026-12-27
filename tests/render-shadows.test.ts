@@ -1,13 +1,13 @@
 import * as THREE from 'three';
 import { describe, expect, it } from 'vitest';
-import { QualityGovernor } from '../src/render/quality';
+import { QUALITY_STEPS, QualityGovernor } from '../src/render/quality';
 import { SHADOW_TIERS, SunShadow, installSoftShadowFilter } from '../src/render/shadows';
 
 describe('soft shadow filter', () => {
   it('replaces the stock 5-tap block (fails if a three upgrade changes the shader chunk)', () => {
     installSoftShadowFilter();
     const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
-    expect(chunk).toContain('for ( int i = 0; i < 12; i ++ )');
+    expect(chunk).toContain('for ( int i = 0; i < 6; i ++ )');
     expect(chunk).not.toContain('vogelDiskSample( 0, 5, phi )');
   });
 });
@@ -54,11 +54,29 @@ describe('QualityGovernor', () => {
     run(g, 16.7, 6);
     expect(steps).toBe(0);
   });
-  it('steps down twice under sustained long frames and then stops', () => {
-    let steps = 0;
-    const g = new QualityGovernor(() => steps++);
+  it('goes to the cheapest look under sustained long frames and then stops', () => {
+    const seen: number[] = [];
+    const g = new QualityGovernor((q) => seen.push(QUALITY_STEPS.indexOf(q)));
     run(g, 40, 30);
-    expect(steps).toBe(QualityGovernor.MAX_TIER);
+    expect(seen).toEqual([2, 4, 5]);
+  });
+  it('comes back up when frames are short, and gives up on a step that does not hold', () => {
+    let step = 0;
+    let ups = 0;
+    const g = new QualityGovernor((q) => {
+      const to = QUALITY_STEPS.indexOf(q);
+      if (to < step) ups++;
+      step = to;
+    });
+    // a device that can only just hold step 2
+    for (let t = 0; t < 120_000; ) {
+      const ms = step < 2 ? 24 : 16.7;
+      g.sample(ms);
+      t += ms;
+    }
+    expect(step).toBeGreaterThanOrEqual(1);
+    expect(ups).toBeGreaterThan(0);
+    expect(ups).toBeLessThan(6); // no flapping: 6, 12, 24, 48 s between the tries
   });
   it('does not count a hidden or paused frame as load', () => {
     let steps = 0;

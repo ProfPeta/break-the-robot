@@ -48,6 +48,11 @@ export interface Level {
   command: readonly [number, number, number];
   /** Multiplier on the feet-floor friction (1 = normal, 0.5 = slippery). */
   friction: number;
+  /** Robots walking one behind the other (default 1); all of them have to fall. `spacing` in metres. */
+  robots?: number;
+  spacing?: number;
+  /** Multiplier on their mass (default 1). */
+  mass?: number;
   /** Items the player may use. */
   items: readonly ItemId[];
   /** Interventions allowed, 1..3. */
@@ -70,7 +75,10 @@ export interface Chapter {
   levels: readonly number[];
 }
 
+/** The nine items of the first twelve levels. Links of version 0.2.0 depend on this list. */
 export const ALL_ITEMS: readonly ItemId[] = ['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'];
+/** The tools of the later levels. */
+export const HEAVY: readonly ItemId[] = ['bowl', 'crate', 'bar', 'jack', 'swing'];
 const NO_PUSH: readonly ItemId[] = ['wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'];
 const NO_CHEAP: readonly ItemId[] = ['wind', 'banana', 'ice', 'ball', 'cake', 'fish'];
 const THROWN: readonly ItemId[] = ['ball', 'cake', 'fish', 'pan'];
@@ -86,7 +94,7 @@ export const FREE_PLAY: Level = {
   seed: 0,
   command: [0.6, 0, 0],
   friction: 1,
-  items: ALL_ITEMS,
+  items: [...ALL_ITEMS, ...HEAVY],
   maxActions: 3,
   seconds: 20,
   par: { two: Infinity, three: Infinity },
@@ -189,7 +197,10 @@ export function chapterOf(level: Level): Chapter | null {
 
 /** The sim scenario of a level. */
 export function scenarioOf(level: Level): Scenario {
-  return { command: [level.command[0], level.command[1], level.command[2]], friction: level.friction };
+  return {
+    command: [level.command[0], level.command[1], level.command[2]], friction: level.friction,
+    ...(level.robots ? { robots: level.robots } : {}), ...(level.spacing ? { spacing: level.spacing } : {}), ...(level.mass ? { mass: level.mass } : {}),
+  };
 }
 
 /** The Round rules of a level. */
@@ -216,7 +227,8 @@ export function levelFacts(level: Level): string[] {
   out.push(`${level.maxActions} ${level.maxActions === 1 ? 'try' : 'tries'}`);
   const names = level.items;
   const has = (...ids: ItemId[]) => ids.every((i) => names.includes(i));
-  if (names.length === ALL_ITEMS.length) out.push('All items');
+  if (level.robots) out.unshift(level.robots === 2 ? 'Two robots' : 'Three robots');
+  if (names.length >= ALL_ITEMS.length) out.push('All items');
   else if (names.length === 1) out.push(`${ITEM_LABEL[names[0]!]} only`);
   else if (names.length === THROWN.length && has(...THROWN)) out.push('Thrown objects only');
   else if (names.length === ALL_ITEMS.length - 1 && !names.includes('push')) out.push('No pushing');
@@ -227,6 +239,8 @@ export function levelFacts(level: Level): string[] {
   }
   out.push(`${level.seconds} s`);
   if (level.friction < 1) out.push('Slippery floor');
+  if (level.friction > 1) out.push('Rubber soles');
+  if ((level.mass ?? 1) > 1) out.push('Heavy robot');
   const [vx, vy, wz] = level.command;
   if (vx === 0 && vy === 0 && wz === 0) out.push('It stands still');
   else if (vy !== 0) out.push('It walks sideways');
@@ -237,7 +251,7 @@ export function levelFacts(level: Level): string[] {
 
 /** The parts of every level that decide the physics and the rules of a round (not the texts or the par values): the replay fixture's fingerprint covers them. */
 export function levelPhysics(): unknown[] {
-  return LEVELS.map((l) => [l.id, l.seed, l.command, l.friction, l.items, l.maxActions, l.seconds]);
+  return LEVELS.map((l) => [l.id, l.seed, l.command, l.friction, l.items, l.maxActions, l.seconds, ...(l.robots || l.mass ? [l.robots ?? 1, l.spacing ?? 0, l.mass ?? 1] : [])]);
 }
 
 /** `#l=7` for a deep link that opens level 7 (level 0 is `#l=0`). */

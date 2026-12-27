@@ -96,7 +96,7 @@ export function metal<T extends THREE.MeshStandardMaterial>(m: T, o: MetalOption
     const ao = o.ao !== undefined;
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', `#include <common>\nvarying vec3 vWp;\nvarying vec3 vOp;\n${ao ? 'attribute float aoAttr;\nvarying float vAo;' : ''}`)
-      .replace('#include <project_vertex>', `#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvOp = transformed;\n${ao ? 'vAo = aoAttr;' : ''}`);
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvOp = position;\n${ao ? 'vAo = aoAttr;' : ''}`);
     let f = shader.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vWp;\nvarying vec3 vOp;\n${ao ? 'varying float vAo;' : ''}\n${o.force ? FORCE_GLSL : ''}`);
     if (o.wear) {
       const k = o.wear.toFixed(2);

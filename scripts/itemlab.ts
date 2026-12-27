@@ -1,14 +1,14 @@
 // Dev-only: draws one item model from three angles under the game's lights. Query: item, w, h, pose (rest|air), rot=x,y,z (deg), z, sheet=1.
 import * as THREE from 'three';
-import { addStudio, makeFloor, makeShadowCatcher } from '../src/render/lab';
+import { addStudio, makeFloor } from '../src/render/lab';
 import { createItemModel, itemModelStats, type ItemKind } from '../src/render/itemModels';
 import { texturesReady } from '../src/render/surfaces';
 
 const q = new URLSearchParams(location.search);
 const kind = (q.get('item') ?? 'ball') as ItemKind;
 const W = +(q.get('w') ?? 1000), H = +(q.get('h') ?? 700);
-const REST: Record<ItemKind, number> = { ball: 0.12, cake: 0.07, fish: 0.06, pan: 0.015, vacuum: 0, banana: 0, ice: 0 };
-const SIZE: Record<ItemKind, number> = { ball: 0.5, cake: 0.65, fish: 0.95, pan: 1.1, vacuum: 0.6, banana: 0.7, ice: 1.2 };
+const REST: Record<ItemKind, number> = { ball: 0.12, cake: 0.07, fish: 0.06, pan: 0.015, vacuum: 0, banana: 0, ice: 0, bowl: 0.108, crate: 0.13, bar: 0, jack: 0, swing: 0.17 };
+const SIZE: Record<ItemKind, number> = { ball: 0.5, cake: 0.65, fish: 0.95, pan: 1.1, vacuum: 0.6, banana: 0.7, ice: 1.2, bowl: 0.45, crate: 0.9, bar: 1.7, jack: 0.8, swing: 0.9 };
 
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1);
@@ -31,7 +31,7 @@ sc.far = 16;
 sun.shadow.bias = -0.0004;
 sun.shadow.radius = 3;
 scene.add(sun, sun.target);
-scene.add(makeFloor(), makeShadowCatcher());
+scene.add(makeFloor());
 
 const holder = new THREE.Object3D();
 const rot = (q.get('rot') ?? '0,0,0').split(',').map((v) => (+v * Math.PI) / 180);

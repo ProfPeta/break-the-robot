@@ -5,7 +5,7 @@ import {
   quantizeChallenge, serializeChallenge, type Challenge,
 } from '../src/game/challenge';
 import { levelById, LEVELS } from '../src/game/levels';
-import { ITEM_ORDER, placeOf, pushOf, throwOf, vacuumOf, windOf } from '../src/game/items';
+import { ITEM_ORDER, placeOf, pushOf, throwOf, vacuumOf, windOf, type ThrownId } from '../src/game/items';
 import type { Intervention } from '../src/game/round';
 import { Rng } from '../src/sim/rng';
 import { ITEMS, randomUse } from '../scripts/balance-lib';
@@ -331,7 +331,7 @@ describe('levels in challenge links', () => {
     for (const l of LEVELS) {
       const item = l.items[0]!;
       const iv = item === 'push' ? pushOf('robot/pelvis', [1, 0], 0.5) : item === 'wind' ? windOf([1, 0]) : item === 'banana' || item === 'ice' ? placeOf(item, 2, 0, 0.3)
-        : item === 'vacuum' ? vacuumOf(2, 1, [0, -1]) : throwOf(item, [2, 0, 0.7], [1, 0]);
+        : item === 'vacuum' ? vacuumOf(2, 1, [0, -1])   : throwOf(item as ThrownId, [2, 0, 0.7], [1, 0]);
       const c: Challenge = { v: config.version, level: l.id, seed: l.seed, inputs: [{ ...iv, tick: 100 } as Intervention] };
       const s = encodeChallenge(c);
       expect(decodeChallenge(s)).toEqual({ ok: true, value: c });

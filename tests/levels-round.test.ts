@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { config } from '../src/config';
 import { challengeFromHash, challengeToHash, decodeChallenge, encodeChallenge } from '../src/game/challenge';
-import { pushOf, windOf, throwOf, placeOf } from '../src/game/items';
+import { pushOf, windOf, throwOf, placeOf, type ThrownId } from '../src/game/items';
 import { FREE_PLAY, LEVELS, levelById, rulesOf } from '../src/game/levels';
 import { recordOf, replay } from '../src/game/record';
 import { FREE_RULES, Round, scoreOf } from '../src/game/round';
@@ -150,7 +150,7 @@ describe('Round with a level', () => {
       const item = l.items[0]!;
       const mk = () => item === 'push' ? pushOf('robot/torso_link', [0, 1], 0.01) : item === 'wind' ? windOf([0, 1])
         : item === 'banana' || item === 'ice' ? placeOf(item, 5, 0, 0) : item === 'vacuum' ? { kind: 'vacuum' as const, x: 3, y: 3, heading: [0, -1] as [number, number], speed: 1, ticks: 10 }
-        : throwOf(item, [2, 0, 0.7], [1, 0]);
+          : throwOf(item as ThrownId, [2, 0, 0.7], [1, 0]);
       let ok = 0;
       for (let k = 0; k < 4; k++) if (r.schedule(mk())) ok++;
       expect(ok, `level ${l.id}`).toBe(l.maxActions);

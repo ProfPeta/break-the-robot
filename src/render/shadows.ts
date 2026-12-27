@@ -4,8 +4,8 @@
  */
 import * as THREE from 'three';
 
-/** Taps of the soft filter. Each tap is already a 2x2 hardware comparison, so 12 of them are a smooth, grain-free penumbra. */
-const SOFT_TAPS = 12;
+/** Taps of the soft filter. Each tap is already a 2x2 hardware comparison. */
+const SOFT_TAPS = 6;
 let patched = false;
 
 /**
@@ -39,10 +39,10 @@ export interface ShadowTier {
   mirror: number;
 }
 
-/** From best to cheapest. The governor only ever steps down. */
+/** From best to cheapest. The governor moves between them, resolution first (quality.ts). */
 export const SHADOW_TIERS: readonly ShadowTier[] = [
-  { size: 2048, pixelRatio: 2, mirror: 0.5 },
-  { size: 1024, pixelRatio: 1.5, mirror: 0 },
+  { size: 2048, pixelRatio: 2, mirror: 0.4 },
+  { size: 1024, pixelRatio: 1.5, mirror: 0.3 },
   { size: 0, pixelRatio: 1.25, mirror: 0 },
 ];
 

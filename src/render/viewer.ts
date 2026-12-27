@@ -5,11 +5,12 @@ import { config } from '../config';
 import { NO_FORCE, type ForceFrame, type ForceLight } from './force';
 import { setForceLight } from './forceShader';
 import { MAX_GROUND_LIGHTS, MAX_LIGHTS } from './pressure';
-import { addStudio, type BlobSpec, CONTACT_BODIES, ContactShadows, Hall, ITEM_BLOBS, makeFloor, makeMirrorUniforms, makeShadowCatcher, WindStreaks, windShape } from './lab';
-import { QualityGovernor } from './quality';
+import { addStudio, type BlobSpec, CONTACT_BODIES, ContactShadows, Hall, ITEM_BLOBS, makeFloor, makeMirrorUniforms, WindStreaks, windShape } from './lab';
+import { QualityGovernor, type QualityStep } from './quality';
 import { SHADOW_TIERS, SunShadow } from './shadows';
 import { createItemModel, itemKindOf, prepareItemModels } from './itemModels';
-import { buildBodyMeshes, loadRobotVisual, robotMaterials, robotVisualIfLoaded, type RobotVisualData } from './robotVisual';
+import { buildRobot, loadRobotVisual, robotMaterials, robotVisualIfLoaded, type RobotMeshes, type RobotVisualData } from './robotVisual';
+import { ROBOT_PREFIX, robotOf } from '../sim/world';
 
 const MJ_PLANE = 0;
 const MJ_SPHERE = 2;
@@ -32,6 +33,8 @@ export interface ViewerOptions {
 
 /** Pixels at each screen edge that the UI covers (CSS pixels). */
 export interface Insets { top: number; right: number; bottom: number; left: number }
+/** Pixels the live picture may have at most: about a full-HD screen and a quarter. */
+const MAX_PIXELS = 2.6e6;
 const NO_INSETS: Insets = { top: 0, right: 0, bottom: 0, left: 0 };
 /** Distance from the camera to its target at `back = 1` (the offset (1.1, -3.7, 0.7) below), and what 45 degrees of view then span. */
 const BASE_DIST = Math.sqrt(1.1 * 1.1 + 3.7 * 3.7 + 0.7 * 0.7);
@@ -40,6 +43,8 @@ const VIEW_M = 2 * BASE_DIST * Math.tan((45 / 2) * (Math.PI / 180));
 const FIT_HEIGHT_M = 1.8;
 /** Metres of floor the free band should show across: the robot (0.5 m) plus what it is about to walk onto. */
 const FIT_WIDTH_M = 1.6;
+/** Room for every further robot in a row, metres. */
+const ROW_M = 1;
 /** On a narrow screen the robot stands this far from the left edge of the free band, so the floor ahead is in view. */
 const ROBOT_X_FRACTION = 0.26;
 
@@ -49,7 +54,13 @@ export class Viewer {
   readonly renderer: THREE.WebGLRenderer;
   readonly scene = new THREE.Scene();
   readonly camera = new THREE.PerspectiveCamera(45, 1, 0.05, 200);
-  private readonly bodies: THREE.Object3D[] = [];
+  private readonly bodies: THREE.Bone[] = [];
+  private readonly robots: (RobotMeshes & { pelvis: number })[] = [];
+  /** Pelvis body of every robot of the model, and how many of them are in the round. */
+  private readonly pelvises: number[] = [];
+  private group = 1;
+  /** The canvas on the page; read once per resize, not once per point. */
+  private rect = { left: 0, top: 0, width: 1, height: 1 };
   private prev: Float64Array;
   private curr: Float64Array;
   private target = new THREE.Vector3(0, 0, 0.8);
@@ -74,7 +85,6 @@ export class Viewer {
   private readonly governor: QualityGovernor | null;
   private tier = 0;
   private readonly floorMesh: THREE.Mesh;
-  private readonly shadowCatcher: THREE.Object3D;
   private readonly wind = new WindStreaks();
   /** Soft blob shadows under the robot's main bodies; `contactIds` are their body indices (-1: not in this model). */
   private readonly contact: ContactShadows;
@@ -87,6 +97,9 @@ export class Viewer {
   private forceFrame: ForceFrame = NO_FORCE;
   private readonly tmp = new THREE.Vector3();
   private lastDraw = 0;
+  private readonly qa = new THREE.Quaternion();
+  private readonly qb = new THREE.Quaternion();
+  private readonly focus = new THREE.Vector3();
   private readonly hall = new Hall();
   /** The robot and the props seen from under the floor: what the polished concrete mirrors. */
   private readonly mirror = makeMirrorUniforms();
@@ -110,7 +123,7 @@ export class Viewer {
     // quality: the offscreen video viewer always draws at full quality; the live one starts there and steps down if frames run long
     const forced = this.fixedSize ? null : new URLSearchParams(location.search).get('quality');
     const startTier = forced !== null && /^[0-2]$/.test(forced) ? Number(forced) : 0;
-    this.renderer.setPixelRatio(this.fixedSize ? 1 : Math.min(devicePixelRatio, SHADOW_TIERS[startTier]!.pixelRatio));
+    this.renderer.setPixelRatio(this.fixedSize ? 1 : this.ratio(startTier, 1));
     host.appendChild(this.renderer.domElement);
     this.camera.up.set(0, 0, 1);
     addStudio(this.scene, this.renderer);
@@ -119,13 +132,13 @@ export class Viewer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.tier = startTier;
-    this.governor = this.fixedSize || forced !== null ? null : new QualityGovernor(() => this.stepDown());
+    this.governor = this.fixedSize || forced !== null ? null : new QualityGovernor((q) => this.setQuality(q));
+    this.renderer.shadowMap.autoUpdate = false; // drawn together with the mirror, from the coarse robot
     this.force = robotMaterials(this.renderer).force;
     this.floorMesh = makeFloor(this.force, this.mirror);
-    this.shadowCatcher = makeShadowCatcher();
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
-      const o = new THREE.Object3D();
+      const o = new THREE.Bone();
       this.bodies.push(o);
       this.scene.add(o);
     }
@@ -137,6 +150,7 @@ export class Viewer {
         /* unnamed body */
       }
       if (name.startsWith('item_')) this.itemBody.add(b);
+      if (robotOf(name) >= 0 && name.endsWith('/pelvis')) this.pelvises.push(b);
     }
     const specs: (BlobSpec & { fallback?: boolean })[] = [];
     for (const c of CONTACT_BODIES) {
@@ -156,8 +170,7 @@ export class Viewer {
     this.contact = new ContactShadows(specs);
     this.contact.setShadowMap(this.sun.enabled);
     this.contactPos.length = specs.length;
-    this.scene.add(this.hall.object, this.floorMesh, this.shadowCatcher, this.wind.object, this.contact.object);
-    this.shadowCatcher.visible = this.sun.enabled;
+    this.scene.add(this.hall.object, this.floorMesh, this.wind.object, this.contact.object);
     const mat = new THREE.MeshStandardMaterial({ color: config.colors.steel, roughness: 0.6 });
     const itemMat = new THREE.MeshStandardMaterial({ color: config.colors.muted, roughness: 0.55 });
     for (const g of sim.geoms()) {
@@ -238,18 +251,18 @@ export class Viewer {
   /** Swap the capsule stand-ins for the real meshes. Bodies are found by name; if any name is unknown the capsules stay. */
   private useRobotMeshes(sim: Sim, data: RobotVisualData): void {
     if (this.capsules.length === 0) return;
-    const ids = new Map<string, number>();
+    const materials = robotMaterials(this.renderer);
     try {
-      for (const name of Object.keys(data.bodies)) ids.set(name, sim.model.body(name).id);
+      for (const [k, pelvis] of this.pelvises.entries()) {
+        const r = buildRobot(data, (name) => this.bodies[sim.model.body(ROBOT_PREFIX[k]! + name).id]!, materials);
+        this.robots.push({ ...r, pelvis });
+      }
     } catch (e) {
       console.warn('robot meshes do not match the model, keeping capsules:', e);
+      this.robots.length = 0;
       return;
     }
-    const materials = robotMaterials(this.renderer);
-    for (const [name, id] of ids) {
-      const holder = this.bodies[id];
-      if (holder) for (const mesh of buildBodyMeshes(data, name, materials)) holder.add(mesh);
-    }
+    for (const r of this.robots) this.scene.add(...r.full, r.coarse);
     for (const c of this.capsules) {
       c.parent?.remove(c);
       c.geometry.dispose();
@@ -259,7 +272,7 @@ export class Viewer {
 
   /** World point under a screen position, on the horizontal plane z = planeZ. Null if the ray misses it. */
   screenToGround(clientX: number, clientY: number, planeZ: number): THREE.Vector3 | null {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.rect;
     const ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -(((clientY - rect.top) / rect.height) * 2 - 1));
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
@@ -269,7 +282,7 @@ export class Viewer {
 
   /** Where a world point is on screen, in CSS pixels relative to the viewport. */
   worldScreen(x: number, y: number, z: number): { x: number; y: number } {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.rect;
     const v = new THREE.Vector3(x, y, z).project(this.camera);
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
@@ -311,7 +324,7 @@ export class Viewer {
     const freeW = Math.max(120, w - this.inset.left - this.inset.right);
     const freeH = Math.max(120, h - this.inset.top - this.inset.bottom);
     // pixels per metre must not exceed what lets the robot fit the band and the floor ahead fit the width
-    const maxPxPerM = Math.min(freeH / FIT_HEIGHT_M, freeW / FIT_WIDTH_M);
+    const maxPxPerM = Math.min(freeH / FIT_HEIGHT_M, freeW / (FIT_WIDTH_M + ROW_M * (this.group - 1)));
     const back = Math.min(2.4, Math.max(1, h / (VIEW_M * maxPxPerM)));
     const widthM = (w / h) * VIEW_M * back * (freeW / w);
     const narrow = Math.min(1, Math.max(0, (4 - widthM) / 1.2));
@@ -320,7 +333,7 @@ export class Viewer {
 
   /** Where a body is on screen, in CSS pixels relative to the viewport. */
   bodyScreen(body: number): { x: number; y: number } {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+    const rect = this.rect;
     const v = this.bodies[body]!.position.clone().project(this.camera);
     return { x: rect.left + ((v.x + 1) / 2) * rect.width, y: rect.top + ((1 - v.y) / 2) * rect.height };
   }
@@ -355,6 +368,7 @@ export class Viewer {
       this.mirrorTarget?.dispose();
       this.mirrorTarget = null;
       this.mirror.uMirror.value = null;
+      if (this.sun.enabled) this.renderer.shadowMap.needsUpdate = true;
       return;
     }
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2()).multiplyScalar(share).round();
@@ -376,44 +390,59 @@ export class Viewer {
     e[8] = -e[8]!;
     m.projectionMatrixInverse.copy(m.projectionMatrix).invert();
     this.mirror.uMirrorM.value.set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(m.projectionMatrix).multiply(m.matrixWorldInverse);
-    const hidden = [this.floorMesh, this.shadowCatcher, this.contact.object, this.hall.object, this.wind.object];
+    const hidden = [this.floorMesh, this.contact.object, this.hall.object, this.wind.object];
     const was = hidden.map((o) => o.visible);
     for (const o of hidden) o.visible = false;
     const bg = this.scene.background;
     this.scene.background = null;
     const alpha = r.getClearAlpha();
     r.setClearAlpha(0);
-    r.shadowMap.autoUpdate = false; // the shadows of the last frame are good enough in a reflection
+    this.showCoarse(true);
+    r.shadowMap.needsUpdate = true;
     r.setRenderTarget(this.mirrorTarget);
     r.render(this.scene, m);
-    r.shadowMap.autoUpdate = true;
+    this.showCoarse(false);
     r.setRenderTarget(null);
     r.setClearAlpha(alpha);
     this.scene.background = bg;
     hidden.forEach((o, i) => (o.visible = was[i]!));
   }
 
+  private showCoarse(on: boolean): void {
+    for (const r of this.robots) {
+      const here = this.bodies[r.pelvis]!.visible;
+      for (const m of r.full) m.visible = here && !on;
+      r.coarse.visible = here && on;
+    }
+  }
+
   /** The floor plane follows the robot; its marks stay where they are in the world. */
   private floorFollow(): void {
     this.floorMesh.position.set(this.target.x, this.target.y, -0.001);
     ((this.floorMesh.material as THREE.Material).userData['uFocus'].value as THREE.Vector2).set(this.target.x, this.target.y);
-    this.shadowCatcher.position.set(this.target.x, this.target.y, 0.0005);
     this.hall.follow(this.target);
     // the light and its shadow box ride along with the robot
     this.sun.follow(this.shadowFocus.set(this.target.x, this.target.y, 0.4));
   }
 
-  /** The frame-time governor found frames running long: switch to the next cheaper look. */
-  private stepDown(): void {
-    if (this.tier >= SHADOW_TIERS.length - 1) return;
-    const t = SHADOW_TIERS[++this.tier]!;
-    console.info(`render quality: tier ${this.tier} (frames ran long)`);
-    this.sun.setTier(t);
-    this.shadowCatcher.visible = this.sun.enabled;
-    this.contact.setShadowMap(this.sun.enabled);
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio, t.pixelRatio));
+  /** Pixels per CSS pixel at a tier: what the screen has, within the tier's limit and within a budget for the whole picture. */
+  private ratio(tier: number, scale: number): number {
+    const { w, h } = this.dims();
+    const budget = Math.sqrt(MAX_PIXELS / Math.max(1, w * h));
+    return Math.max(0.6, Math.min(devicePixelRatio, SHADOW_TIERS[tier]!.pixelRatio, budget) * scale);
+  }
+
+  private setQuality(q: QualityStep): void {
+    console.info(`render quality: tier ${q.tier}, scale ${q.scale}`);
+    this.scale = q.scale;
+    if (q.tier !== this.tier) {
+      this.tier = q.tier;
+      this.sun.setTier(SHADOW_TIERS[q.tier]!);
+      this.contact.setShadowMap(this.sun.enabled);
+    }
     this.resize();
   }
+  private scale = 1;
 
   /** The look in use: 0 full (2048 shadow map), 1 smaller map and pixel ratio, 2 no shadow map (blobs only). */
   get qualityTier(): number {
@@ -422,6 +451,11 @@ export class Viewer {
 
   resize(): void {
     const { w, h } = this.dims();
+    if (!this.fixedSize) {
+      this.renderer.setPixelRatio(this.ratio(this.tier, this.scale));
+      const b = this.host.getBoundingClientRect();
+      this.rect = { left: b.left, top: b.top, width: w, height: h };
+    } else this.rect = { left: 0, top: 0, width: w, height: h };
     this.renderer.setSize(w, h, !this.fixedSize);
     this.camera.aspect = w / h;
     this.applyInset();
@@ -431,7 +465,8 @@ export class Viewer {
   reset(sim: Sim): void {
     sim.bodyPoses(this.prev);
     sim.bodyPoses(this.curr);
-    this.target.set(this.curr[7 * this.pelvisIdx]!, 0, 0.8);
+    this.group = sim.robotCount;
+    this.target.set(this.middle(this.curr)[0], 0, 0.8);
     this.forceFrame = NO_FORCE;
   }
 
@@ -446,7 +481,24 @@ export class Viewer {
 
   /** Put the follow camera on the pelvis at once (first frame of a clip), with no easing. */
   snapCamera(): void {
-    this.target.set(this.curr[7 * this.pelvisIdx]!, this.followY ? this.curr[7 * this.pelvisIdx + 1]! : 0, 0.8);
+    const [x, y] = this.middle(this.curr);
+    this.target.set(x, this.followY ? y : 0, 0.8);
+  }
+
+  /** How many robots the camera keeps in view. */
+  setGroup(n: number): void {
+    this.group = Math.max(1, Math.min(this.pelvises.length, n));
+  }
+
+  /** The middle of the robots of the round, in poses of `Sim.bodyPoses` layout. */
+  private middle(poses: ArrayLike<number>): [number, number] {
+    let x = 0;
+    let y = 0;
+    for (let i = 0; i < this.group; i++) {
+      x += poses[7 * this.pelvises[i]!]!;
+      y += poses[7 * this.pelvises[i]! + 1]!;
+    }
+    return [x / this.group, y / this.group];
   }
 
   /** Release the GL context and the canvas (an offscreen viewer is not needed any more). */
@@ -487,19 +539,16 @@ export class Viewer {
   push(sim: Sim): void {
     [this.prev, this.curr] = [this.curr, this.prev];
     sim.bodyPoses(this.curr);
-    // a wind gust has no body: read it from the live sim (replayed frames have no `snapshot`, so a replay shows no wind)
-    if (typeof sim.snapshot === 'function') {
-      const w = sim.snapshot().winds[0];
-      this.windState = w ? { dir: w.dir, age: w.age, total: w.total } : null;
-    } else this.windState = null;
+    // a wind gust has no body: read it from the live sim (replayed frames have none, so a replay shows no wind)
+    const w = sim.wind;
+    this.windState = w ? { dir: w.dir, age: w.age, total: w.total } : null;
   }
 
   /** alpha in [0, 1): how far between the previous and the current control step to draw. */
   draw(alpha: number): void {
     const p = this.prev;
     const c = this.curr;
-    const qa = new THREE.Quaternion();
-    const qb = new THREE.Quaternion();
+    const { qa, qb } = this;
     for (let b = 0; b < this.bodies.length; b++) {
       const o = this.bodies[b]!;
       const i = 7 * b;
@@ -529,9 +578,11 @@ export class Viewer {
     this.easeInsets();
     // follow the pelvis from the side
     const pelvis = this.bodies[this.pelvisIdx]!.position;
+    const [mx, my] = this.middle(p);
+    const [nx, ny] = this.middle(c);
     const rig = this.cameraRig;
     if (rig) rig(pelvis, this.camera, this.target);
-    else this.target.lerp(new THREE.Vector3(pelvis.x, this.followY ? pelvis.y : 0, 0.8), this.pace(0.08));
+    else this.target.lerp(this.focus.set(mx + (nx - mx) * alpha, this.followY ? my + (ny - my) * alpha : 0, 0.8), this.pace(0.08));
     // a narrow or covered screen sees little of the floor ahead: pull the camera back, and look a little ahead of the robot
     // (the offscreen video viewer keeps its fixed framing: pulled back by the aspect only)
     const { back, ahead } = this.fixedSize ? { back: Math.min(1.6, Math.max(1, 1.2 / this.camera.aspect)), ahead: 0 } : this.framing();
@@ -550,6 +601,7 @@ export class Viewer {
     this.lastDraw = now;
     const ws = this.windState;
     this.wind.update(dt, ws?.dir ?? [1, 0], ws ? windShape(ws.age + alpha, ws.total) : 0, this.target);
+    this.showCoarse(false);
     this.drawMirror();
     this.renderer.render(this.scene, this.camera);
   }

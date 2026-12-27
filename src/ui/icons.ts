@@ -31,6 +31,16 @@ export const ITEM_ICON: Record<ItemId, string> = {
   // a fish facing left
   fish: '<path d="M2 12c4-6 10-6 14-1l5-4v10l-5-4c-4 5-10 5-14-1z"/><circle class="s" cx="7" cy="11" r="1"/>',
   // a frying pan seen from above
+  // a bowling ball with its three holes
+  bowl: '<circle cx="12" cy="12" r="9"/><circle class="s" cx="13" cy="7.5" r="1"/><circle class="s" cx="16.5" cy="9" r="1"/><circle class="s" cx="14" cy="11" r="1"/>',
+  // a crate, front view
+  crate: '<path d="M3 5h18v14H3z"/><path d="M3 9.7h18M3 14.3h18M7 5v14M17 5v14"/>',
+  // a bar on two feet
+  bar: '<path d="M2 11h20"/><path d="M5 11v7M19 11v7M3 18h4M17 18h4"/>',
+  // a plate pushed up by a piston
+  jack: '<path d="M4 9h16"/><path d="M12 9v8M8.5 17h7v3h-7z"/><path d="M6 5l-2 1.5M18 5l2 1.5"/>',
+  // a weight on a cable
+  swing: '<path d="M4 3h8M8 3l7 10"/><circle cx="17" cy="16.5" r="4.5"/>',
   pan: '<circle cx="9" cy="12" r="7"/><circle cx="9" cy="12" r="3"/><path d="M16 10.5h6.5v3H16"/>',
 };
 

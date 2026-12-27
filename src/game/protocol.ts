@@ -6,7 +6,7 @@
  */
 import type { Rng } from '../sim/rng';
 
-export type ItemKind = 'push' | 'wind' | 'banana' | 'ice' | 'vacuum' | 'ball' | 'cake' | 'fish' | 'pan';
+export type ItemKind = 'push' | 'wind' | 'banana' | 'ice' | 'vacuum' | 'ball' | 'cake' | 'fish' | 'pan' | 'bowl' | 'crate' | 'bar' | 'jack' | 'swing';
 export type Side = 'front' | 'back' | 'left' | 'right';
 
 export interface RoundSummary {
@@ -31,10 +31,13 @@ export interface RoundSummary {
   fellTo?: Side;
   /** Interventions the round allowed. */
   maxActions: number;
+  /** Robots in the round (default 1), and how many of them fell. */
+  robots?: number;
+  down?: number;
 }
 
 const NOUN: Record<ItemKind, string> = {
-  push: 'push', wind: 'wind', banana: 'banana', ice: 'ice', vacuum: 'vacuum', ball: 'ball', cake: 'cake', fish: 'fish', pan: 'pan',
+  push: 'push', wind: 'wind', banana: 'banana', ice: 'ice', vacuum: 'vacuum', ball: 'ball', cake: 'cake', fish: 'fish', pan: 'pan', bowl: 'bowling ball', crate: 'crate', bar: 'bar', jack: 'jack', swing: 'weight',
 };
 const FROM: Record<Side, string> = { front: 'the front', back: 'behind', left: 'the left', right: 'the right' };
 const TO: Record<Side, string> = { front: 'forward', back: 'backward', left: 'to the left', right: 'to the right' };
@@ -113,6 +116,35 @@ export const TEMPLATES: readonly Template[] = [
   { id: 'pan-fell-2', text: '{score} of kitchenware. It fell {to}.', when: both(fellBy('pan'), (s) => !!s.fellTo) },
   { id: 'pan-stood', text: 'The pan rang. The robot did not answer.', when: stoodBy('pan') },
   { id: 'pan-missed', text: 'The pan missed. The kitchen will want it back.', when: missed('pan') },
+  // bowling ball
+  { id: 'bowl-fell', text: 'The bowling ball took its feet. One pin down.', when: fellBy('bowl') },
+  { id: 'bowl-fell-2', text: 'It did not step over the ball. It could not.', when: fellBy('bowl') },
+  { id: 'bowl-stood', text: 'The ball hit its feet. They were in no hurry.', when: stoodBy('bowl') },
+  { id: 'bowl-missed', text: 'The ball rolled past. A gutter ball.', when: missed('bowl') },
+  // crate
+  { id: 'crate-fell', text: 'It walked into the crate. The crate did not move.', when: fellBy('crate') },
+  { id: 'crate-fell-2', text: 'It has no word for crate. It found one anyway.', when: fellBy('crate') },
+  { id: 'crate-stood', text: 'It met the crate and waited. So did the crate.', when: stoodBy('crate') },
+  { id: 'crate-missed', text: 'It walked around the crate, or so it looked.', when: missed('crate') },
+  // bar
+  { id: 'bar-fell', text: 'A bar at shin height. It looks straight ahead.', when: fellBy('bar') },
+  { id: 'bar-fell-2', text: 'Its foot met the bar. The rest kept going.', when: fellBy('bar') },
+  { id: 'bar-stood', text: 'It touched the bar and stayed up. Good reflexes.', when: stoodBy('bar') },
+  { id: 'bar-missed', text: 'It never reached the bar. The bar is patient.', when: missed('bar') },
+  // jack
+  { id: 'jack-fell', text: 'The floor pushed back. It was not ready for that.', when: fellBy('jack') },
+  { id: 'jack-fell-2', text: 'One plate, one step. The floor did the rest.', when: fellBy('jack') },
+  { id: 'jack-stood', text: 'The floor kicked its foot. It took it well.', when: stoodBy('jack') },
+  { id: 'jack-missed', text: 'It stepped beside the plate. The plate is still set.', when: missed('jack') },
+  // swinging weight
+  { id: 'swing-fell', text: 'A steel weight on a cable. It did not look up.', when: fellBy('swing') },
+  { id: 'swing-fell-2', text: 'Twenty-two kilograms came from {from}.', when: both(fellBy('swing'), (s) => !!only(s)!.direction) },
+  { id: 'swing-stood', text: 'The weight hit it. It gave way and walked on.', when: stoodBy('swing') },
+  { id: 'swing-missed', text: 'The weight swung past. It will be back.', when: missed('swing') },
+  // robots in a row
+  { id: 'row-fell', text: 'They walked in a row. They fell in a row.', when: (s) => s.won && (s.robots ?? 1) > 1 },
+  { id: 'row-one', text: 'One try, {robots} robots down.', when: (s) => s.won && (s.robots ?? 1) > 1 && s.items.length === 1 },
+  { id: 'row-some', text: '{down} of {robots} fell. The last one did not look back.', when: (s) => !s.won && (s.down ?? 0) > 0 },
   // several interventions: a sequence, never one cause
   { id: 'two-fell', text: 'First the {first}, then the {last}. Then the floor.', when: (s) => s.won && s.items.length === 2 && touchedAll(s) && s.items[0]!.kind !== s.items[1]!.kind },
   { id: 'many-fell', text: 'It took {n} tries and {score}. Which one did it?', when: (s) => s.won && many(s) },
@@ -151,6 +183,8 @@ function fill(t: string, s: RoundSummary): string {
     secs: s.seconds.toFixed(1),
     first: first && NOUN[first.kind],
     last: last && NOUN[last.kind],
+    robots: s.robots !== undefined ? WORDS[s.robots]?.toLowerCase() : undefined,
+    down: s.down !== undefined ? ['None', 'One', 'Two', 'Three'][s.down] : undefined,
     n: WORDS[s.items.length] ?? String(s.items.length),
   };
   const out = t.replace(/\{(\w+)\}/g, (_, k: string) => v[k] ?? '?');

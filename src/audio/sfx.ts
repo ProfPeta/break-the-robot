@@ -41,6 +41,8 @@ export interface Sfx {
   footstep(force: number, speed?: number, side?: 'left' | 'right', when?: number): void;
   /** A wind gust: filtered noise, scaled by the peak force in N, lasting `seconds`. */
   wind(peakForce: number, seconds: number, when?: number): void;
+  /** The floor jack goes off. */
+  jack(when?: number): void;
   /** Set one continuous slide level (0..1). Default kind: scraping on the floor. */
   setSlide(level: number, kind?: SlideKind): void;
   /** Set all continuous levels at once, from `ContactFrame.slide`. */
@@ -376,6 +378,43 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
     tone(v, t, { f0: 150, f1: 90, glide: 0.04, gain: 0.5, attack: 0.003, tau: 0.04 });
   }
 
+  /** Bowling ball: a hard, dense knock with a low roll behind it. */
+  function bowl(v: Voice, t: number, l: number, floor: boolean): void {
+    const base = rnd(205, 235) * (floor ? 0.7 : 1);
+    tone(v, t, { f0: base * 1.8, f1: base * 0.55, glide: 0.022, gain: 1, attack: 0.0015, tau: 0.045 + 0.05 * l });
+    modal(v, t, { base: base * 4.3, ratios: [1, 1.7, 2.6], amps: [1, 0.5, 0.3], tau: 0.018, gain: 0.35 });
+    noise(v, t, { pink: true, filters: [{ type: 'lowpass', f: 420 }], gain: 0.5, attack: 0.01, tau: 0.12 });
+  }
+
+  /** Crate: a wooden box, short and hollow. */
+  function crate(v: Voice, t: number, l: number, floor: boolean): void {
+    const base = rnd(165, 195) * (floor ? 0.85 : 1);
+    modal(v, t, { base, ratios: [1, 1.61, 2.43, 3.7], amps: [1, 0.8, 0.5, 0.25], tau: 0.035 + 0.02 * l, gain: 0.55 });
+    noise(v, t, { pink: true, filters: [{ type: 'bandpass', f: 850, q: 0.8 }], gain: 0.8, attack: 0.001, tau: 0.014 });
+    tone(v, t, { f0: 110, f1: 58, glide: 0.03, gain: 0.8, attack: 0.002, tau: 0.06 });
+  }
+
+  /** The steel bar at the shin: a tube that rings. */
+  function bar(v: Voice, t: number, l: number): void {
+    modal(v, t, { base: rnd(610, 680), ratios: [1, 2.76, 5.4, 8.9], amps: [1, 0.6, 0.35, 0.15], tau: 0.1 + 0.2 * l, gain: 0.36, detune: 0.003 });
+    noise(v, t, { filters: [{ type: 'bandpass', f: 2800, q: 1 }], gain: 0.5, attack: 0.0008, tau: 0.005 });
+    tone(v, t, { f0: 160, f1: 90, glide: 0.03, gain: 0.5, tau: 0.03 });
+  }
+
+  /** The jack fires: compressed air and a steel stop. */
+  function jackFire(v: Voice, t: number): void {
+    noise(v, t, { filters: [{ type: 'bandpass', f: 3400, f1: 900, glide: 0.09, q: 0.7 }], gain: 0.9, attack: 0.004, tau: 0.09 });
+    tone(v, t, { f0: 210, f1: 58, glide: 0.03, gain: 1, attack: 0.002, tau: 0.09 });
+    modal(v, t + 0.03, { base: 420, ratios: [1, 1.9, 3.1], amps: [1, 0.5, 0.3], tau: 0.05, gain: 0.3 });
+  }
+
+  /** The weight on the cable: the heaviest thing in the hall. */
+  function weight(v: Voice, t: number, l: number): void {
+    tone(v, t, { f0: 118, f1: 44, glide: 0.04, gain: 1, attack: 0.002, tau: 0.12 + 0.1 * l });
+    modal(v, t, { base: rnd(330, 370), ratios: [1, 1.52, 2.61, 3.9, 5.1], amps: [1, 0.7, 0.5, 0.3, 0.2], tau: 0.08 + 0.14 * l, gain: 0.32, detune: 0.004 });
+    noise(v, t, { pink: true, filters: [{ type: 'lowpass', f: 1200 }], gain: 0.6, attack: 0.001, tau: 0.025 });
+  }
+
   /** A foot meets the ice patch: a crisp tick. */
   function iceTick(v: Voice, t: number): void {
     noise(v, t, { filters: [{ type: 'highpass', f: 3000 }], gain: 0.9, attack: 0.0006, tau: 0.006 });
@@ -402,6 +441,10 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
           case 'vacuum': return { dur: 0.4, max: floor ? 0.12 : 0.35, build: vacuumBump };
           case 'banana': return floor ? null : { dur: 0.5, max: 0.22, build: (v, t) => peel(v, t) };
           case 'ice': return floor ? null : { dur: 0.3, max: 0.25, build: (v, t) => iceTick(v, t) };
+          case 'bowl': return { dur: 0.9, max: floor ? 0.35 : 0.65, build: (v, t, l) => bowl(v, t, l, floor) };
+          case 'crate': return { dur: 0.6, max: 0.6, build: (v, t, l) => crate(v, t, l, floor) };
+          case 'bar': return { dur: 1.0, max: 0.55, build: bar };
+          case 'swing': return { dur: 1.2, max: 0.8, build: weight };
           default: return null;
         }
       }
@@ -420,6 +463,16 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
     if (!v) return;
     v.gain.gain.value = amp(level, spec.max);
     spec.build(v, t, level);
+  }
+
+  /** The floor jack goes off (it is a force, not a contact, so the game reports it). */
+  function jack(when?: number): void {
+    if (!live()) return;
+    const t = nowOf(when);
+    const v = alloc(t, 0.7, 0.9);
+    if (!v) return;
+    v.gain.gain.value = 0.6;
+    jackFire(v, t);
   }
 
   // ---------- wind ----------
@@ -694,6 +747,7 @@ export function createSfx(opts: SfxOptions = {}): Sfx {
       for (const k of Object.keys(wanted) as LoopKind[]) wanted[k] = 0;
       for (const lp of loops.values()) lp.set(0, now);
     },
+    jack,
     get activeVoices() {
       if (!ctx) return 0;
       const now = ctx.currentTime;

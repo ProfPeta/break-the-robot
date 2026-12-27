@@ -35,6 +35,7 @@ function randomSeed(): number {
 /** Short names for the bar; the full names (ITEM_LABEL) go to screen readers. */
 const SHORT: Record<ItemId, string> = {
   push: 'Push', wind: 'Wind', banana: 'Banana', ice: 'Ice', vacuum: 'Vacuum', ball: 'Ball', cake: 'Cake', fish: 'Fish', pan: 'Pan',
+  bowl: 'Bowling', crate: 'Crate', bar: 'Bar', jack: 'Jack', swing: 'Weight',
 };
 
 /** What to do, per gesture (and per item where the gesture needs a different sentence). */
@@ -149,7 +150,7 @@ function directionOf(i: Intervention): Side | undefined {
   if (i.kind === 'push') return sideFrom(i.force[0], i.force[1]);
   if (i.kind === 'wind') return sideFrom(i.dir[0], i.dir[1]);
   if (i.kind === 'throw') return sideFrom(i.vel[0], i.vel[1]);
-  if (i.kind === 'vacuum') return sideFrom(i.heading[0], i.heading[1]);
+  if (i.kind === 'vacuum' || i.kind === 'bowl' || i.kind === 'swing') return sideFrom(i.heading[0], i.heading[1]);
   return undefined;
 }
 
@@ -232,10 +233,7 @@ async function main() {
   let soundedInputs = 0;
   /** How fast the robot's joints move on average, 0..1: what its motors sound like. */
   const motorLevel = () => {
-    const v = sim.data.qvel;
-    let sum = 0;
-    for (let i = 0; i < sim.model.nu; i++) sum += Math.abs(v[6 + i]!); // the first six are the free joint of the pelvis
-    return Math.min(1, sum / sim.model.nu / 2.5);
+    return Math.min(1, sim.jointSpeed() / 2.5);
   };
   const music = createMusic();
   applyPrefs(music);
@@ -873,6 +871,7 @@ async function main() {
             if (i.tick >= round.tick) break;
             if (i.kind === 'wind') sfx.wind(i.peak, i.ticks / config.sim.policyHz);
           }
+          if (sim.underfoot.some((u) => u.item === 'jack')) sfx.jack();
         }
         acc -= dt;
         if (performance.now() - t0 > STEP_BUDGET_MS) {
@@ -956,6 +955,8 @@ async function main() {
   if (params.has('hook')) {
     (window as unknown as Record<string, unknown>).btr = {
       round,
+      sim,
+      viewer,
       ready: true,
       bodyScreen: (name: string) => viewer.bodyScreen(sim.model.body(name).id),
       /** Screen position (CSS px) of a world point. */

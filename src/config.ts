@@ -11,7 +11,9 @@ export const config = {
     { name: 'X', handle: '@PetaProf', url: 'https://x.com/PetaProf' },
     { name: 'LinkedIn', handle: 'petr-mrazek', url: 'https://www.linkedin.com/in/petr-mrazek' },
   ],
-  version: '0.2.0',
+  version: '0.3.0',
+  /** Challenge links of this version still work: they are played on physics 1 (see src/sim/sim.ts). */
+  legacyVersion: '0.2.0',
   /** The one line at the bottom of the result, in About and at the end of the README. */
   hint: 'Something is coming.',
   /** Every color of the game. The CSS custom properties and the page metadata are made from these at build time (scripts/site-meta.mjs). */
@@ -82,7 +84,7 @@ export const config = {
     wind: { cost: 20, peakForce: 110, ticks: 50 },
     banana: { cost: 24 },
     ice: { cost: 20 },
-    vacuum: { cost: 14, speed: 2.5, ticks: 400 },
+    vacuum: { cost: 14, speed: 3.5, ticks: 400 },
     ball: { cost: 16, speed: 11 },
     cake: { cost: 18, speed: 8 },
     fish: { cost: 16, speed: 9 },

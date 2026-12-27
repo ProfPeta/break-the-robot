@@ -11,7 +11,8 @@
 import type { ContactFrame, ItemKind } from '../audio/contacts';
 import { config } from '../config';
 import type { Intervention, Round } from '../game/round';
-import type { Sim } from '../sim/sim';
+import { JACK_FORCE, type Sim } from '../sim/sim';
+import { robotOf } from '../sim/world';
 import { windShape } from './lab';
 import { MAX_GROUND_LIGHTS, MAX_PLAYER_LIGHTS, scaleOf } from './pressure';
 
@@ -49,7 +50,10 @@ const HALF_BODY = 0.1;
 const HIT_REACH = 0.45;
 /** A foot on an item reads a few hundred newtons, about 1 kN when it stamps. Far above that the solver is only pushing apart an item that was placed under the foot. */
 const SOLVER_SPIKE_N = 3000;
-const THROWN = new Set<ItemKind>(['ball', 'cake', 'fish', 'pan']);
+/** Things that hit with their momentum. */
+const THROWN = new Set<ItemKind>(['ball', 'cake', 'fish', 'pan', 'bowl', 'swing']);
+/** The weight's cable changes its momentum all the time; only a real knock counts, N·s in one step. */
+const SWING_KNOCK = 9;
 /** Mean of the gust's trapezoid. */
 const WIND_MEAN = 0.7;
 
@@ -79,7 +83,7 @@ export class ForceTracker {
     const m = sim.model;
     for (let b = 0; b < sim.bodyCount; b++) {
       const name = m.body(b).name;
-      if (name.startsWith('robot/')) this.robot.push(b);
+      if (robotOf(name) >= 0) this.robot.push(b);
       const it = /^item_([a-z]+)_(\d+)$/.exec(name);
       if (it && THROWN.has(it[1] as ItemKind)) this.flyers.push({ key: `${it[1]}:${it[2]}`, kind: it[1] as ItemKind, body: b, mass: (m.body_mass as Float64Array)[b]!, v: null });
     }
@@ -95,6 +99,7 @@ export class ForceTracker {
   reset(): void {
     this.sources.clear();
     this.kinds.clear();
+    this.jacks = [];
     for (const f of this.flyers) f.v = null;
   }
 
@@ -125,6 +130,7 @@ export class ForceTracker {
     this.kinds.add(key.slice(0, key.indexOf(':')));
   }
   private readonly fed = new Set<string>();
+  private jacks: { slot: number; body: number; left: number }[] = [];
 
   /** Call once after every `round.step()`, with the contacts of that step. */
   step(round: Round, contacts: ContactFrame): ForceFrame {
@@ -166,6 +172,15 @@ export class ForceTracker {
       }
     }
     if (upright) {
+      for (const u of this.sim.underfoot) {
+        if (u.item === 'jack') this.jacks.push({ slot: u.slot, body: u.body, left: 6 });
+      }
+      for (const j of this.jacks) {
+        if (j.left-- <= 0) continue;
+        const at = this.sim.data.xpos;
+        this.add(`jack:${j.slot}`, j.body, [at[3 * j.body]!, at[3 * j.body + 1]!, 0], JACK_FORCE * DT, config.items.jack.cost, false);
+        newtons += JACK_FORCE;
+      }
       for (const [key, u] of under) {
         if (u.force > SOLVER_SPIKE_N) continue;
         this.add(key, u.body, u.pos, u.force * DT, config.items[u.kind].cost, false);
@@ -204,7 +219,7 @@ export class ForceTracker {
       f.v = v;
       if (!was) continue;
       const impulse = f.mass * Math.hypot(v[0] - was[0], v[1] - was[1], v[2] - was[2] + 9.81 * DT);
-      if (impulse < 0.4 || !upright) continue;
+      if (impulse < (f.kind === 'swing' ? SWING_KNOCK : 0.4) || !upright) continue;
       const touch = contacts.touching.find((t) => t.item === f.kind && `${t.item}:${t.slot}` === f.key);
       let body = touch?.body ?? -1;
       let pos: readonly number[] = touch?.pos ?? at;
@@ -216,9 +231,9 @@ export class ForceTracker {
         }
         if (body < 0) continue;
         pos = [0, 1, 2].map((i) => (d.xipos[3 * body + i]! + at[i]!) / 2);
-        if (at[2]! < 0.25) continue; // it bounced on the floor next to a foot
+        if (at[2]! < 0.25 && f.kind !== 'bowl') continue; // it bounced on the floor next to a foot
       }
-      this.add(f.key, body, pos, impulse, config.items[f.kind as 'ball' | 'cake' | 'fish' | 'pan'].cost, false);
+      this.add(f.key, body, pos, impulse, config.items[f.kind].cost, false);
       newtons += impulse / DT;
     }
     return newtons;

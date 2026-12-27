@@ -150,12 +150,13 @@ export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMi
   mat.customProgramCacheKey = () => `floor:${!!force}`;
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(SPAN, SPAN), mat);
   floor.position.z = -0.001;
+  floor.receiveShadow = true;
   floor.name = 'floor';
   floor.renderOrder = 1; // after the robot: what it covers is not shaded
   return floor;
 }
 
-/** How far behind the robot the wall stands, and never closer than this. */
+/** Where the wall stands, metres to the left of the walk. */
 const WALL_Y = 10;
 /** The wall stands still. Only a robot that has wandered this close to it (rare: a survivor walking off at an angle) moves it on. */
 const WALL_MIN = 2.5;
@@ -218,15 +219,6 @@ export class Hall {
   }
 }
 
-/** A transparent plane over the floor that only shows shadows. */
-export function makeShadowCatcher(): THREE.Mesh {
-  const m = new THREE.Mesh(new THREE.PlaneGeometry(10, 10), new THREE.ShadowMaterial({ color: '#000000', opacity: 0.5 }));
-  m.receiveShadow = true;
-  m.position.z = 0.0005;
-  m.name = 'shadow-catcher';
-  return m;
-}
-
 /** One soft blob under a body: radius (m) and strength at the floor, how high the body's own origin sits above its lowest point, and the height (m) at which it has faded out. */
 export interface BlobSpec { radius: number; strength: number; lift: number; fade: number; fadeNoMap?: number }
 /** `named` blobs belong to a body by name. `fallback` ones are only drawn when the shadow map is off (it gives them their shadow otherwise). */
@@ -258,6 +250,9 @@ export const ITEM_BLOBS: Readonly<Record<string, BlobSpec>> = {
   vacuum: { radius: 0.22, strength: 0.3, lift: 0.04, fade: 0.4 },
   banana: { radius: 0.11, strength: 0.22, lift: 0.02, fade: 0.4 },
   ice: { radius: 0.28, strength: 0.14, lift: 0.01, fade: 0.4 },
+  bowl: { radius: 0.12, strength: 0.4, lift: 0.1, fade: 0.3, fadeNoMap: 2.2 },
+  crate: { radius: 0.27, strength: 0.34, lift: 0.13, fade: 0.3, fadeNoMap: 2.2 },
+  swing: { radius: 0.2, strength: 0.2, lift: 0.4, fade: 0.8, fadeNoMap: 2.2 },
 };
 
 /**

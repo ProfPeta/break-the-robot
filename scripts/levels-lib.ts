@@ -1,7 +1,7 @@
 /** Bots for the level validation: scenario-aware random uses, a random player and a look-ahead (greedy) player. */
 import { config } from '../src/config';
 import { levelById, rulesOf, type Level } from '../src/game/levels';
-import { pushOf, windOf, placeOf, vacuumOf, throwOf, type ItemId } from '../src/game/items';
+import { pushOf, windOf, placeOf, vacuumOf, throwOf, type ItemId, type ThrownId } from '../src/game/items';
 import { Round, costOf, itemOf, type NewIntervention } from '../src/game/round';
 import { Rng } from '../src/sim/rng';
 import type { Sim, SimInput } from '../src/sim/sim';
@@ -52,7 +52,7 @@ export function randomUseFor(item: ItemId, r: Pose, rng: Rng): NewIntervention {
       const lead = rng.range(-0.1, 0.35);
       const side = rng.range(-0.08, 0.08);
       const target: [number, number, number] = [r.x + r.tx * lead - r.ty * side, r.y + r.ty * lead + r.tx * side, rng.range(0.25, 1.0)];
-      return throwOf(item, target, dirOf(rng.range(0, TAU)));
+      return throwOf(item as ThrownId, target, dirOf(rng.range(0, TAU)));
     }
   }
 }

@@ -16,10 +16,12 @@
  * Wire format (all integers LEB128 varints, `sv` = zigzag signed, "mm" = thousandths):
  *   format byte (2) | version: length byte + ASCII | level byte | seed uv | count byte
  *   per input: kind byte (index in ITEM_ORDER) | tick delta uv | fields (below)
- *   push   body byte | force x,y,z sv(mm) | ticks uv
+ *   push   body byte (6 per robot) | force x,y,z sv(mm) | ticks uv
  *   wind   dir x,y sv(mm) | peak sv(mm) | ticks uv
- *   banana/ice  x,y sv(mm) | quat w,z sv(mm)  (a rotation about the vertical, so x = y = 0)
+ *   banana/ice/crate/bar/jack  x,y sv(mm) | quat w,z sv(mm)  (a rotation about the vertical, so x = y = 0)
  *   vacuum x,y sv(mm) | heading x,y sv(mm) | speed sv(mm) | ticks uv
+ *   bowl   x,y sv(mm) | heading x,y sv(mm) | speed sv(mm)
+ *   swing  x,y sv(mm) | heading x,y sv(mm)
  *   ball/cake/fish/pan  pos x,y,z sv(mm) | vel x,y,z sv(mm) | spin x,y,z sv(mm)
  *   then a 16-bit FNV-1a checksum, all as base64url (no padding).
  *
@@ -27,7 +29,8 @@
  * encoding (it re-serializes what it read and demands the same bytes back).
  */
 import { config } from '../config';
-import type { SimInput } from '../sim/sim';
+import type { Physics, SimInput } from '../sim/sim';
+import { ROBOT_PREFIX } from '../sim/world';
 import { ITEM_ORDER, type ItemId } from './items';
 import { levelById, type Level } from './levels';
 import type { Intervention } from './round';
@@ -43,10 +46,17 @@ export interface Challenge {
 
 export type ChallengeResult = { ok: true; value: Challenge } | { ok: false; reason: string };
 
-/** Bodies a push may target (the same six the aim code offers). */
-export const PUSH_BODIES: readonly string[] = [
-  'robot/torso_link', 'robot/pelvis', 'robot/left_knee_link', 'robot/right_knee_link', 'robot/left_ankle_roll_link', 'robot/right_ankle_roll_link',
-];
+/** Bodies a push may target: six per robot (the same six the aim code offers), the first robot first. */
+export const PUSH_BODIES: readonly string[] = ROBOT_PREFIX.flatMap((p) =>
+  ['torso_link', 'pelvis', 'left_knee_link', 'right_knee_link', 'left_ankle_roll_link', 'right_ankle_roll_link'].map((b) => p + b),
+);
+/** What version 0.2.0 knew: the first nine items and one robot. */
+const LEGACY_ITEMS = 9;
+const LEGACY_BODIES = 6;
+const LEGACY_LEVELS = 12;
+
+/** The physics a challenge of this version is played on, or null if this game cannot play it. */
+export const physicsOf = (version: string): Physics | null => (version === config.version ? 2 : version === config.legacyVersion ? 1 : null);
 
 const FORMAT = 2;
 const GRID = 1000;
@@ -227,6 +237,11 @@ export function serializeChallenge(c: Challenge): Uint8Array {
       case 'vacuum':
         w.mm(i.x); w.mm(i.y); w.mm(i.heading[0]); w.mm(i.heading[1]); w.mm(i.speed); w.uv(i.ticks);
         break;
+      case 'bowl':
+      case 'swing':
+        w.mm(i.x); w.mm(i.y); w.mm(i.heading[0]); w.mm(i.heading[1]);
+        if (i.kind === 'bowl') w.mm(i.speed);
+        break;
       case 'throw':
         for (const v of [...i.pos, ...i.vel, ...i.spin]) w.mm(v);
         break;
@@ -256,11 +271,12 @@ export function parseChallengeBytes(bytes: Uint8Array): ChallengeResult {
     let v = '';
     for (let k = 0; k < vlen; k++) v += String.fromCharCode(r.byte());
     if (!VERSION_RE.test(v)) bad('bad version field');
-    if (v !== config.version) {
+    const physics = physicsOf(v);
+    if (physics === null) {
       return { ok: false, reason: `This challenge was made on version ${v}; this game is version ${config.version}.` };
     }
     const level = levelById(r.byte());
-    if (!level) return { ok: false, reason: 'Invalid challenge: unknown level.' };
+    if (!level || (physics === 1 && level.id > LEGACY_LEVELS)) return { ok: false, reason: 'Invalid challenge: unknown level.' };
     const seed = r.uv();
     if (seed > 0xffffffff) bad('seed out of range');
     if (level.id !== 0 && seed !== level.seed) bad('seed does not belong to the level');
@@ -271,11 +287,11 @@ export function parseChallengeBytes(bytes: Uint8Array): ChallengeResult {
     for (let k = 0; k < n; k++) {
       const code = r.byte();
       const item = ITEM_ORDER[code];
-      if (item === undefined) bad('unknown item');
+      if (item === undefined || (physics === 1 && code >= LEGACY_ITEMS)) bad('unknown item');
       if (!allows(level, item!)) bad('item not allowed in this level');
       tick += r.uv();
       if (tick > maxTickOf(level)) bad('tick outside the round');
-      inputs.push({ ...readInput(r, item!), tick } as Intervention);
+      inputs.push({ ...readInput(r, item!, physics === 1 ? LEGACY_BODIES : LEGACY_BODIES * (level.robots ?? 1)), tick } as Intervention);
     }
     if (!r.done) bad('trailing data');
     const value: Challenge = { v, level: level.id, seed, inputs };
@@ -287,12 +303,13 @@ export function parseChallengeBytes(bytes: Uint8Array): ChallengeResult {
   }
 }
 
-function readInput(r: Reader, item: ItemId): SimInput {
+function readInput(r: Reader, item: ItemId, bodies: number): SimInput {
   const c = config;
   switch (item) {
     case 'push': {
-      const body = PUSH_BODIES[r.byte()];
-      if (body === undefined) bad('unknown body');
+      const code = r.byte();
+      const body = PUSH_BODIES[code];
+      if (body === undefined || code >= bodies) bad('unknown body');
       const cap = c.push.maxForce * CAP_SLACK;
       const force: [number, number, number] = [r.mm(), r.mm(), r.mm()];
       if (!(len(...force) <= cap)) bad('push force above the maximum');
@@ -303,6 +320,17 @@ function readInput(r: Reader, item: ItemId): SimInput {
       const peak = inRange(r.mm(), 0, c.items.wind.peakForce * CAP_SLACK, 'wind force');
       return { kind: 'wind', dir, peak, ticks: count(r.uv(), c.items.wind.ticks, 'wind duration') };
     }
+    case 'bowl':
+    case 'swing': {
+      const x = inRange(r.mm(), ...X_RANGE, 'x');
+      const y = inRange(r.mm(), ...Y_RANGE, 'y');
+      const heading = unit(r.mm(), r.mm(), 'heading');
+      if (item === 'swing') return { kind: 'swing', x, y, heading };
+      return { kind: 'bowl', x, y, heading, speed: inRange(r.mm(), 0, c.items.bowl.speed * CAP_SLACK, 'ball speed') };
+    }
+    case 'crate':
+    case 'bar':
+    case 'jack':
     case 'banana':
     case 'ice': {
       const x = inRange(r.mm(), ...X_RANGE, 'x');
