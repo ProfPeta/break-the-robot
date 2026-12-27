@@ -120,8 +120,14 @@ export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMi
         fc = mix(fc, vec3(0.62), paint) * (1.0 - 0.72 * floorJoint);
         diffuseColor.rgb = fc * (0.56 + 0.16 * pool(vWp.x) + 0.34 * exp(-fd * fd * 0.1));`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        #ifdef LITE
+        const float bumpNear = 0.0;
+        #else
         float bumpNear = 1.0 - smoothstep(3.0, 14.0, vViewPosition.z);
-        normal = normalize((viewMatrix * vec4(normalize(vec3(floorC.xy * 0.5 * bumpNear, 1.0)), 0.0)).xyz);`)
+        #endif
+        #ifndef LITE
+        normal = normalize((viewMatrix * vec4(normalize(vec3(floorC.xy * 0.5 * bumpNear, 1.0)), 0.0)).xyz);
+        #endif`)
       .replace('#include <opaque_fragment>', `
         float rough = clamp(0.38 - floorC.z * 0.9 + 0.3 * floorJoint, 0.16, 0.95);
         vec3 wn = normalize(vec3(floorC.xy * 0.03 * bumpNear, 1.0));
@@ -140,8 +146,12 @@ export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMi
           // the farther from the contact, the softer: a few taps, wider below
           vec4 mc = vec4(0.0);
           float r = 0.004 + 0.02 * rough;
+          #ifdef LITE
+          mc = 0.5 * (texture2D(uMirror, muv + vec2(0.3, 1.0) * r) + texture2D(uMirror, muv - vec2(0.3, 1.0) * r));
+          #else
           for (int i = 0; i < 4; i++) { float a = float(i) * 2.4; mc += texture2D(uMirror, muv + vec2(cos(a), sin(a) * 1.7) * r * sqrt((float(i) + 0.5) / 4.0)); }
           mc /= 4.0;
+          #endif
           float mf = 0.2 + 0.8 * pow(1.0 - clamp(rd.z, 0.0, 1.0), 3.0);
           outgoingLight = mix(outgoingLight, mc.rgb / max(mc.a, 1e-3), mc.a * mf * uMirrorOn * (1.0 - smoothstep(0.2, 0.85, rough)) * 0.85);
         }

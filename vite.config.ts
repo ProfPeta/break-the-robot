@@ -8,6 +8,6 @@ export default defineConfig({
   base: './',
   build: { target: 'es2022', sourcemap: false },
   plugins: [precompressWasm(), siteMeta(config.publicUrl, config.colors)],
-  optimizeDeps: { entries: ['index.html'], exclude: ['mujoco', 'onnxruntime-web'] },
+  optimizeDeps: { entries: ['index.html'], exclude: ['mujoco'] },
   server: { host: '127.0.0.1', port: 5173, watch: { ignored: ['**/reference/**', '**/.tools/**', '**/tools/.venv/**'] } },
 });

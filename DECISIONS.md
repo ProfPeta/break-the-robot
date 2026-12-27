@@ -270,3 +270,12 @@ Not verified: real network speed (the 20 Mbit figure is Chrome's emulation), `De
 - **Robot drawing:** one skinned mesh per material instead of one per part, 31k triangles instead of 69k (`scripts/simplify-robot.mjs`, errors up to about 1.4 mm), and a 6k mesh for the shadow and the reflection. 14 draw calls instead of 165.
 - **Floor:** it receives the shadow itself; the separate shadow plane is gone. 6 shadow taps instead of 12.
 - **Quality** goes down and up again, resolution first. Phones and tablets start one step down. A step up that does not hold is tried again only after twice the time.
+
+## Phones (version 0.3.1)
+- **No general runtime for the policy.** ONNX Runtime was 3.8 MB of the download and 15 MB to compile, for a network of four layers. `src/sim/policy.ts` reads the same `policy.onnx` and a kernel of 790 bytes (`scripts/policy-kernel.mjs`) works it out in the same order and rounding. `tests/policy.test.ts` compares 4,000 inputs bit for bit with ONNX Runtime 1.31.1 (pinned, development only). The 50 recorded rounds of both physics replay to the same states, so old links hold.
+- **Start,** measured with a CPU slowed down 4 times and 10 Mbit/s: 15 s and 7.4 MB before, 9 s and 3.3 MB now. The models of the things are made after the first picture, one kind at a time.
+- **Cheaper shaders** (`LITE`) at tiers 1 and 2: 3 shadow samples instead of 6, 2 of the reflection instead of 4, metal wear from one side instead of three, no relief. Phones start there with 1.6 pixels per point, so nothing is compiled twice.
+- **The governor notices when it cannot help.** A phone that saves power draws 30 frames a second whatever is on them. The picture used to go blurry for nothing; now it goes back and stays.
+- **Heat:** a 120 Hz phone draws every second frame, and the replay behind the result runs at 30.
+- **On its side** a phone has all things in one row. The Levels button no longer lies over the plate.
+- Not measured: a real phone.

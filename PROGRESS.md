@@ -28,6 +28,9 @@ State:
 4. [x] Unit tests 185 of 185. E2e in Chromium: all pass but two that failed before this work too: the video export reaches 7.7 fps instead of 15 without a GPU, and two music renders differ by 1.1e-5 (limit 1e-6).
 5. [x] Published from `main` after the owner's yes. Not measured: a real phone, frame rate on a real GPU, sound by ear, people playing levels 13 to 24.
 
+## Now: version 0.3.1, phones (branch only, ask before publishing)
+See `DECISIONS.md`, "Phones". Done: own policy kernel, lazy item models, cheaper shaders, governor, landscape. The format of links stays 0.3.0.
+
 ## Known problems
 - The trailer (`trailer/`) shows the old look and is outdated. It will be redone later. The build and the tests do not depend on it.
 - Homebrew is broken on macOS 26.6 (not touched, see DECISIONS.md).

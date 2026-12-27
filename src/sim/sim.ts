@@ -10,9 +10,9 @@
  * compensation) and are moved in by writing their pose and velocity. The model is never recompiled.
  */
 import type { MainModule, MjData, MjModel } from 'mujoco';
-import type * as Ort from 'onnxruntime-web/wasm';
 import { config } from '../config';
 import { PHASE_TABLE } from './phaseTable';
+import { Policy } from './policy';
 import { Rng } from './rng';
 import { POOL, ROBOT_PARK, ROBOT_PREFIX, SWING, buildWorld } from './world';
 
@@ -88,7 +88,6 @@ export const SCENARIO_LIMITS = {
 
 export interface SimAssets {
   mujoco: MainModule;
-  ort: typeof Ort;
   /** Contents of public/model/g1_sim.xml. */
   modelXml: string;
   /** Contents of public/model/policy.onnx. */
@@ -219,8 +218,7 @@ export class Sim {
   readonly data: MjData;
   readonly physics: Physics;
   private readonly mj: MainModule;
-  private readonly ort: typeof Ort;
-  private readonly session: Ort.InferenceSession;
+  private readonly policy: Policy;
   /** Every robot the model has; the first `active` of them play. */
   private readonly robots: Robot[];
   private active = 1;
@@ -260,11 +258,10 @@ export class Sim {
   private readonly baseMass: { body: number; mass: number; inertia: number[] }[] = [];
   private massScale = 1;
 
-  private constructor(a: SimAssets, session: Ort.InferenceSession) {
+  private constructor(a: SimAssets, policy: Policy) {
     this.physics = a.physics ?? 2;
     this.mj = a.mujoco;
-    this.ort = a.ort;
-    this.session = session;
+    this.policy = policy;
     this.model = a.mujoco.MjModel.from_xml_string(this.physics === 1 ? a.modelXml : buildWorld(a.modelXml));
     this.data = new a.mujoco.MjData(this.model);
     const m = this.model;
@@ -334,11 +331,7 @@ export class Sim {
   }
 
   static async create(a: SimAssets): Promise<Sim> {
-    const session = await a.ort.InferenceSession.create(a.policy, {
-      executionProviders: ['wasm'],
-      graphOptimizationLevel: 'all',
-    });
-    return new Sim(a, session);
+    return new Sim(a, await Policy.create(a.policy));
   }
 
   get tick(): number {
@@ -457,8 +450,7 @@ export class Sim {
   /** Test hook: the observation and the policy's action for the current state, without stepping. */
   async probe(): Promise<{ obs: Float32Array; action: Float32Array }> {
     const obs = this.observe(this.robots[0]!, 0).slice();
-    const out = await this.session.run({ obs: new this.ort.Tensor('float32', obs.slice(), [1, 98]) });
-    return { obs, action: (out['actions']!.data as Float32Array).slice() };
+    return { obs, action: this.policy.run(obs).slice() };
   }
 
   private takeSlot(kind: string): number {
@@ -559,10 +551,8 @@ export class Sim {
     return obs;
   }
 
-  private async act(robot: Robot, index: number): Promise<void> {
-    const input = new this.ort.Tensor('float32', this.observe(robot, index).slice(), [1, 98]);
-    const out = await this.session.run({ obs: input });
-    const action = out['actions']!.data as Float32Array;
+  private act(robot: Robot, index: number): void {
+    const action = this.policy.run(this.observe(robot, index));
     const ctrl = this.data.ctrl;
     for (let j = 0; j < N; j++) ctrl[robot.act[j]!] = DEFAULT_POS[j]! + this.actionScale[j]! * action[j]!;
     robot.lastAction.set(action);
@@ -570,16 +560,16 @@ export class Sim {
 
   /** One control step: observe, run the policy, set targets, take 4 physics steps (50 Hz). */
   async step(): Promise<void> {
-    if (this.physics === 1) await this.control1();
+    if (this.physics === 1) this.control1();
     else {
-      await this.control2();
+      this.control2();
       this.ground();
     }
     this.physicsStep();
     this.tickCount++;
   }
 
-  private async control1(): Promise<void> {
+  private control1(): void {
     // Fall protection, as on the real robot: once the pelvis has tilted past the fall angle the motors lose their
     // position stiffness and only damp (the policy has never seen a robot on the floor and would thrash its limbs).
     // The fall itself is already decided by then, so score and result are unaffected. Recomputed from the live state
@@ -588,14 +578,14 @@ export class Sim {
     const limp = this.data.xmat[robot.pelvis * 9 + 8]! < COS_FALL;
     this.setLimp(limp);
     if (limp) robot.lastAction.fill(0);
-    else await this.act(robot, 0);
+    else this.act(robot, 0);
   }
 
   /**
    * Physics 2: a robot that has lost its balance stays lost. It folds up for a moment, with a fraction of its strength that
    * fades within a second, and then its motors only damp. (In physics 1 they came back whenever it happened to point up.)
    */
-  private async control2(): Promise<void> {
+  private control2(): void {
     for (let i = 0; i < this.active; i++) {
       const r = this.robots[i]!;
       if (r.down < 0 && this.data.xmat[r.pelvis * 9 + 8]! < COS_LOST) {
@@ -604,7 +594,7 @@ export class Sim {
         const ctrl = this.data.ctrl;
         for (let j = 0; j < N; j++) ctrl[r.act[j]!] = BRACE_POS[j]!;
       }
-      if (r.down < 0) await this.act(r, i);
+      if (r.down < 0) this.act(r, i);
       else {
         this.setGain(i, BRACE_GAIN * Math.max(0, 1 - r.down / BRACE_TICKS));
         r.down++;

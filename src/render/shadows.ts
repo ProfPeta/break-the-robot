@@ -6,6 +6,7 @@ import * as THREE from 'three';
 
 /** Taps of the soft filter. Each tap is already a 2x2 hardware comparison. */
 const SOFT_TAPS = 6;
+const LITE_TAPS = 3;
 let patched = false;
 
 /**
@@ -22,11 +23,16 @@ export function installSoftShadowFilter(): void {
     console.warn('soft shadow filter: shader chunk changed, keeping the stock filter');
     return;
   }
-  const loop = `shadow = 0.0;
-				for ( int i = 0; i < ${SOFT_TAPS}; i ++ ) {
-					shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, ${SOFT_TAPS}, phi ) * radius, shadowCoord.z ) );
+  const taps = (n: number) => `for ( int i = 0; i < ${n}; i ++ ) {
+					shadow += texture( shadowMap, vec3( shadowCoord.xy + vogelDiskSample( i, ${n}, phi ) * radius, shadowCoord.z ) );
 				}
-				shadow *= ${(1 / SOFT_TAPS).toFixed(6)};`;
+				shadow *= ${(1 / n).toFixed(6)};`;
+  const loop = `shadow = 0.0;
+				#ifdef LITE
+				${taps(LITE_TAPS)}
+				#else
+				${taps(SOFT_TAPS)}
+				#endif`;
   THREE.ShaderChunk.shadowmap_pars_fragment = chunk.replace(block, loop);
 }
 
@@ -37,13 +43,15 @@ export interface ShadowTier {
   pixelRatio: number;
   /** Size of the picture the floor mirrors, as a share of the screen. 0: only the lamps are mirrored. */
   mirror: number;
+  /** Cheaper shaders: fewer samples of the shadow and of the reflection, no relief on the floor. */
+  lite: boolean;
 }
 
 /** From best to cheapest. The governor moves between them, resolution first (quality.ts). */
 export const SHADOW_TIERS: readonly ShadowTier[] = [
-  { size: 2048, pixelRatio: 2, mirror: 0.4 },
-  { size: 1024, pixelRatio: 1.5, mirror: 0.3 },
-  { size: 0, pixelRatio: 1.25, mirror: 0 },
+  { size: 2048, pixelRatio: 2, mirror: 0.4, lite: false },
+  { size: 1024, pixelRatio: 2, mirror: 0.3, lite: true },
+  { size: 0, pixelRatio: 2, mirror: 0, lite: true },
 ];
 
 /** Half-width of the square shadow box (m) across the light. It covers the robot and what is thrown at it. */

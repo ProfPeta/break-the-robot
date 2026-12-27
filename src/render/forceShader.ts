@@ -109,6 +109,7 @@ export function metal<T extends THREE.MeshStandardMaterial>(m: T, o: MetalOption
         roughnessFactor = clamp(roughnessFactor + md.x * 0.45 + md.y * 0.5 - md.z * 0.1, 0.06, 1.0);
         diffuseColor.rgb *= clamp(1.0 + md.x * 0.22 + md.y * 0.34 + md.z * 0.22, 0.3, 1.5);`)
         .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        #ifndef LITE
         {
           // the same lines as relief, from how they change across the screen
           vec3 dpx = dFdx(vViewPosition), dpy = dFdy(vViewPosition);
@@ -117,7 +118,8 @@ export function metal<T extends THREE.MeshStandardMaterial>(m: T, o: MetalOption
           float det = dot(dpx, r1);
           float near = 1.0 - smoothstep(0.002, 0.012, length(dpx));
           normal = normalize(max(abs(det), 1e-12) * normal - near * sign(det) * (dFdx(h) * r1 + dFdy(h) * r2) * -1.0);
-        }`);
+        }
+        #endif`);
     }
     if (ao)
       f = f.replace('#include <aomap_fragment>', `#include <aomap_fragment>

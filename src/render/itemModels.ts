@@ -887,14 +887,11 @@ export function itemKindOf(bodyName: string): ItemKind | null {
   return k && (ITEM_KINDS as readonly string[]).includes(k) ? (k as ItemKind) : null;
 }
 
-/** Upload the item textures and compile their shaders now, so the first throw of a ball or a fish does not stutter. */
-export function prepareItemModels(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
-  for (const kind of ITEM_KINDS) {
-    for (const m of build(kind).meshes) {
-      const map = (m.material as THREE.MeshStandardMaterial).map;
-      if (map) renderer.initTexture(map);
-    }
+/** Upload the textures of a kind and compile its shaders now, so its first use does not stutter. `scene` gives the lights. */
+export function prepareItemModel(kind: ItemKind, model: THREE.Object3D, renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera): void {
+  for (const m of build(kind).meshes) {
+    const map = (m.material as THREE.MeshStandardMaterial).map;
+    if (map) renderer.initTexture(map);
   }
-  // every item body is still visible (not yet drawn), so this compiles the item materials too
-  renderer.compile(scene, camera);
+  renderer.compile(model, camera, scene);
 }

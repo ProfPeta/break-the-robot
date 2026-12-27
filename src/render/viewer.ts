@@ -6,9 +6,9 @@ import { NO_FORCE, type ForceFrame, type ForceLight } from './force';
 import { setForceLight } from './forceShader';
 import { MAX_GROUND_LIGHTS, MAX_LIGHTS } from './pressure';
 import { addStudio, type BlobSpec, CONTACT_BODIES, ContactShadows, Hall, ITEM_BLOBS, makeFloor, makeMirrorUniforms, WindStreaks, windShape } from './lab';
-import { QUALITY_STEPS, QualityGovernor, type QualityStep } from './quality';
+import { QUALITY_STEPS, QualityGovernor, TOUCH_STEP, type QualityStep } from './quality';
 import { SHADOW_TIERS, SunShadow } from './shadows';
-import { createItemModel, itemKindOf, prepareItemModels } from './itemModels';
+import { createItemModel, itemKindOf, prepareItemModel, type ItemKind } from './itemModels';
 import { buildRobot, loadRobotVisual, robotMaterials, robotVisualIfLoaded, type RobotMeshes, type RobotVisualData } from './robotVisual';
 import { ROBOT_PREFIX, robotOf } from '../sim/world';
 
@@ -106,6 +106,8 @@ export class Viewer {
   private mirrorTarget: THREE.WebGLRenderTarget | null = null;
   private readonly mirrorCam = new THREE.PerspectiveCamera();
   private disposed = false;
+  /** A phone or a tablet. */
+  readonly touch = matchMedia('(pointer: coarse)').matches;
   /**
    * Trailer hooks (offline rendering, never set by the game). `cameraRig` replaces the follow camera: it gets the pelvis
    * position and must set the camera's position, look-at and field of view, and the focus point (`target`) the floor and
@@ -122,9 +124,9 @@ export class Viewer {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: false });
     // quality: the offscreen video viewer always draws at full quality; the live one starts there and steps down if frames run long
     const forced = this.fixedSize ? null : new URLSearchParams(location.search).get('quality');
-    const startTier = forced !== null && /^[0-2]$/.test(forced) ? Number(forced) : 0;
-    // a phone or a tablet starts one step down and may climb; everything else starts at the top
-    const first = !this.fixedSize && forced === null && matchMedia('(pointer: coarse)').matches ? 1 : 0;
+    // a phone or a tablet starts lower and may climb; everything else starts at the top
+    const first = !this.fixedSize && forced === null && this.touch ? TOUCH_STEP : 0;
+    const startTier = forced !== null && /^[0-2]$/.test(forced) ? Number(forced) : QUALITY_STEPS[first]!.tier;
     this.scale = QUALITY_STEPS[first]!.scale;
     this.renderer.setPixelRatio(this.fixedSize ? 1 : this.ratio(startTier, this.scale));
     host.appendChild(this.renderer.domElement);
@@ -139,6 +141,7 @@ export class Viewer {
     this.renderer.shadowMap.autoUpdate = false; // drawn together with the mirror, from the coarse robot
     this.force = robotMaterials(this.renderer).force;
     this.floorMesh = makeFloor(this.force, this.mirror);
+    this.setLite(SHADOW_TIERS[startTier]!.lite);
     this.pelvisIdx = sim.pelvisBody;
     for (let b = 0; b < sim.bodyCount; b++) {
       const o = new THREE.Bone();
@@ -209,11 +212,6 @@ export class Viewer {
       }
     }
     this.useItemModels(sim);
-    try {
-      prepareItemModels(this.renderer, this.scene, this.camera);
-    } catch (e) {
-      console.warn('item shader warm-up failed:', e);
-    }
     this.prev = new Float64Array(7 * sim.bodyCount);
     this.curr = new Float64Array(7 * sim.bodyCount);
     sim.bodyPoses(this.prev);
@@ -234,22 +232,52 @@ export class Viewer {
     else void loadRobotVisual().then((data) => data && !this.disposed && this.useRobotMeshes(sim, data));
   }
 
-  /** Swap the primitive shapes of every item body for its detailed model; if a model cannot be built the primitives stay. */
-  private useItemModels(sim: Sim): void {
-    for (const b of this.itemBody) {
-      try {
-        const kind = itemKindOf(sim.model.body(b).name);
-        if (!kind) continue;
-        const model = createItemModel(kind);
+  /** The cheaper shaders on or off, for what fills the screen: the floor and the robot. */
+  private setLite(on: boolean): void {
+    const { force: _, ...robot } = robotMaterials(this.renderer);
+    for (const m of [this.floorMesh.material as THREE.Material, ...Object.values(robot)]) {
+      if (m.defines && 'LITE' in m.defines === on) continue;
+      const { LITE: __, ...rest } = m.defines ?? {};
+      m.defines = on ? { ...rest, LITE: '' } : rest;
+      m.needsUpdate = true;
+    }
+  }
+
+  /** Swap the primitive shapes of an item kind for its detailed model; if it cannot be built the primitives stay. */
+  private useItemModel(kind: string): void {
+    const bodies = this.waitingItems.get(kind);
+    if (!bodies) return;
+    this.waitingItems.delete(kind);
+    try {
+      for (const b of bodies) {
+        const model = createItemModel(kind as ItemKind);
         const holder = this.bodies[b]!;
         for (const c of [...holder.children]) if (c.userData.itemPrimitive) holder.remove(c);
         holder.add(model);
         if (kind === 'vacuum') this.vacuumModels.set(b, model);
-      } catch (e) {
-        console.warn('item model failed, keeping the primitives:', e);
       }
+      prepareItemModel(kind as ItemKind, this.bodies[bodies[0]!]!, this.renderer, this.scene, this.camera);
+    } catch (e) {
+      console.warn('item model failed, keeping the primitives:', e);
     }
   }
+
+  /** The models are made one kind at a time once the robot already walks (making them all first held up the start: 1.6 s with a CPU slowed down four times). */
+  private useItemModels(sim: Sim): void {
+    for (const b of this.itemBody) {
+      const kind = itemKindOf(sim.model.body(b).name);
+      if (kind) this.waitingItems.set(kind, [...(this.waitingItems.get(kind) ?? []), b]);
+    }
+    const next = () => {
+      const [kind] = this.waitingItems.keys();
+      if (!kind || this.disposed) return;
+      this.useItemModel(kind);
+      if (!this.fixedSize) setTimeout(next, 60);
+    };
+    if (this.fixedSize) for (const kind of [...this.waitingItems.keys()]) this.useItemModel(kind);
+    else setTimeout(next, 400);
+  }
+  private readonly waitingItems = new Map<string, number[]>();
 
   /** Swap the capsule stand-ins for the real meshes. Bodies are found by name; if any name is unknown the capsules stay. */
   private useRobotMeshes(sim: Sim, data: RobotVisualData): void {
@@ -442,6 +470,7 @@ export class Viewer {
       this.tier = q.tier;
       this.sun.setTier(SHADOW_TIERS[q.tier]!);
       this.contact.setShadowMap(this.sun.enabled);
+      this.setLite(SHADOW_TIERS[q.tier]!.lite);
     }
     this.resize();
   }
@@ -569,11 +598,23 @@ export class Viewer {
     this.windState = w ? { dir: w.dir, age: w.age, total: w.total } : null;
   }
 
+  /**
+   * Whether it is too early for the next picture. A phone draws at most every 10 ms (a 120 Hz screen gets 60 pictures a second),
+   * and half as many while nothing but the replay moves: the rest would only be heat, and heat makes it slow.
+   */
+  early(resting: boolean): boolean {
+    if (!this.touch) return false;
+    if (resting) this.governor?.hold();
+    return performance.now() - this.lastDraw < (resting ? 24 : 10);
+  }
+
   /** alpha in [0, 1): how far between the previous and the current control step to draw. */
   draw(alpha: number): void {
     const p = this.prev;
     const c = this.curr;
     const { qa, qb } = this;
+    // something is used before its model is ready: now, then
+    for (const [kind, bodies] of this.waitingItems) if (bodies.some((b) => c[7 * b + 2]! < HIDE_ABOVE_Z)) this.useItemModel(kind);
     for (let b = 0; b < this.bodies.length; b++) {
       const o = this.bodies[b]!;
       const i = 7 * b;

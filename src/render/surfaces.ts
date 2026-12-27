@@ -13,7 +13,7 @@ function load(name: string, neutral: string): THREE.Texture {
   g.fillRect(0, 0, 1, 1);
   const t = new THREE.Texture<HTMLCanvasElement | HTMLImageElement>(c);
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 4;
+  t.anisotropy = matchMedia('(pointer: coarse)').matches ? 2 : 4;
   t.colorSpace = THREE.NoColorSpace; // data: normals, tone, roughness
   t.needsUpdate = true;
   const done = new THREE.ImageLoader().loadAsync(`${import.meta.env.BASE_URL}textures/${name}`).then(
@@ -44,6 +44,11 @@ vec3 metalDetail(vec3 p, vec3 n) {
   vec3 w = pow(abs(n), vec3(4.0));
   w /= w.x + w.y + w.z;
   vec3 q = p * 3.2;
+  #ifdef LITE
+  // from the side it faces most, instead of from all three
+  vec3 s = texture2D(uMetal, w.x > w.y && w.x > w.z ? q.yz : w.y > w.z ? q.xz + 0.37 : q.xy + 0.71).rgb;
+  return vec3(s.xy - 0.5, s.z);
+  #endif
   vec3 t = texture2D(uMetal, q.yz).rgb * w.x + texture2D(uMetal, q.xz + 0.37).rgb * w.y + texture2D(uMetal, q.xy + 0.71).rgb * w.z;
   return vec3(t.xy - 0.5, t.z);
 }`;

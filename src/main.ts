@@ -1075,6 +1075,7 @@ async function main() {
       busy = false;
     }
     if (round.finished) acc = 0;
+    if (viewer.early(shownResult && !$('result').hidden)) return;
     if (round.finished && shownResult && (!shift || !$('result').hidden) && round.status === 'fell' && history.length > 2 && !reduceMotion.matches) {
       // Slow-motion loop of the fall behind the result panel. It never cuts: the recording is first wound back
       // from where the round ended (a quick rewind), then plays slowly, holds on the end and winds back again.

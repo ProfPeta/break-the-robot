@@ -8,6 +8,7 @@ describe('soft shadow filter', () => {
     installSoftShadowFilter();
     const chunk = THREE.ShaderChunk.shadowmap_pars_fragment;
     expect(chunk).toContain('for ( int i = 0; i < 6; i ++ )');
+    expect(chunk).toContain('for ( int i = 0; i < 3; i ++ )'); // the cheap one, for phones
     expect(chunk).not.toContain('vogelDiskSample( 0, 5, phi )');
   });
 });
@@ -54,11 +55,22 @@ describe('QualityGovernor', () => {
     run(g, 16.7, 6);
     expect(steps).toBe(0);
   });
-  it('goes to the cheapest look under sustained long frames and then stops', () => {
+  it('goes to the cheapest look when every step helps but none is enough, and stays there', () => {
     const seen: number[] = [];
-    const g = new QualityGovernor((q) => seen.push(QUALITY_STEPS.indexOf(q)));
-    run(g, 40, 30);
-    expect(seen).toEqual([2, 4, 5]);
+    let step = 0;
+    const g = new QualityGovernor((q) => seen.push((step = QUALITY_STEPS.indexOf(q))));
+    for (let t = 0; t < 60_000; ) {
+      const ms = 60 - 6 * step;
+      g.sample(ms);
+      t += ms;
+    }
+    expect(seen).toEqual([3, 5]);
+  });
+  it('gives the picture back when cheaper ones do not make the frames shorter (a phone that saves power)', () => {
+    const seen: number[] = [];
+    const g = new QualityGovernor((q) => seen.push(QUALITY_STEPS.indexOf(q)), 2);
+    run(g, 33.3, 40);
+    expect(seen).toEqual([4, 5, 2]);
   });
   it('comes back up when frames are short, and gives up on a step that does not hold', () => {
     let step = 0;

@@ -3,6 +3,8 @@
  * forgives it), then the look (a smaller shadow map, a smaller reflection, at last no shadow map). When frames have been short
  * for a while it tries one step back up; a step that does not hold is not tried again for much longer, so the picture cannot flap.
  * Hidden tabs and one-off hitches (shader compiles, garbage collection) do not count.
+ * Long frames that no step shortens are not the picture's fault (a phone that saves power shows 30 frames a second whatever is
+ * drawn): then the picture goes back to where it was and stays there for a while.
  */
 export interface QualityStep {
   /** Index into SHADOW_TIERS. */
@@ -15,10 +17,12 @@ export const QUALITY_STEPS: readonly QualityStep[] = [
   { tier: 0, scale: 1 },
   { tier: 0, scale: 0.8 },
   { tier: 1, scale: 0.8 },
-  { tier: 1, scale: 0.64 },
-  { tier: 2, scale: 0.7 },
-  { tier: 2, scale: 0.55 },
+  { tier: 1, scale: 0.62 },
+  { tier: 2, scale: 0.6 },
+  { tier: 2, scale: 0.45 },
 ];
+/** Where a phone or a tablet starts: the cheap shaders from the first frame, so that nothing is compiled twice. */
+export const TOUCH_STEP = 2;
 
 export class QualityGovernor {
   /** Mean frame time (ms) of a window above which the picture gets cheaper: below about 50 fps. */
@@ -30,6 +34,10 @@ export class QualityGovernor {
   static readonly SETTLE_MS = 700;
   /** Steady fast time before the first try upwards; doubled after every try that did not hold. */
   static readonly TRY_UP_MS = 6000;
+  /** A way down that has not made the frames this much shorter was for nothing. */
+  static readonly HELPED = 0.88;
+  /** How long to leave the picture alone after that. */
+  static readonly PATIENCE_MS = 45000;
 
   private sum = 0;
   private n = 0;
@@ -37,6 +45,9 @@ export class QualityGovernor {
   private fast = 0;
   private wait = QualityGovernor.TRY_UP_MS;
   private tried = false;
+  /** Where the way down began, and how long the frames were there. */
+  private from: { step: number; ms: number } | null = null;
+  private patience = 0;
 
   constructor(private readonly apply: (s: QualityStep) => void, private step = 0) {}
 
@@ -69,13 +80,26 @@ export class QualityGovernor {
     const mean = this.sum / this.n;
     const window = this.sum;
     this.sum = this.n = 0;
+    if (this.from && mean < this.from.ms * QualityGovernor.HELPED) this.from = null;
     if (mean > QualityGovernor.SLOW_MS) {
+      if (this.patience > 0) {
+        this.patience -= window;
+        return;
+      }
       if (this.tried) this.wait *= 2;
       this.tried = false;
       // far too slow: do not walk down one step at a time
       const down = mean > 45 ? 3 : mean > 30 ? 2 : 1;
       const to = Math.min(QUALITY_STEPS.length - 1, this.step + down);
-      if (to !== this.step) this.go(to);
+      if (to !== this.step) {
+        this.from ??= { step: this.step, ms: mean };
+        this.go(to);
+      } else if (this.from) {
+        this.patience = QualityGovernor.PATIENCE_MS;
+        const back = this.from.step;
+        this.from = null;
+        this.go(back);
+      }
       return;
     }
     this.fast = mean < QualityGovernor.FAST_MS ? this.fast + window : 0;

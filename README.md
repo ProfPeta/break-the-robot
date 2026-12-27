@@ -71,7 +71,7 @@ fall replay exactly, and tries to beat the score.
 ## How it works
 
 - **Physics:** real MuJoCo, compiled to WebAssembly, running in your browser.
-- **Walking:** a trained walking policy (98 inputs, 29 outputs, 50 Hz) runs with ONNX Runtime Web in the browser. The
+- **Walking:** a trained walking policy (98 inputs, 29 outputs, 50 Hz) runs in a WebAssembly kernel of 790 bytes, with the same results as ONNX Runtime to the last bit. The
   observation and the joint control around it were written from the policy's own source and are checked against it by a test.
 - **Deterministic replays:** a fixed physics timestep and policy rate, a seeded random generator and no platform-dependent maths
   inside the simulation mean the same seed and inputs give the same final state hash. 50 recorded rounds replay to identical
@@ -82,8 +82,8 @@ fall replay exactly, and tries to beat the score.
 - **Rendering:** three.js. The light on the robot is computed from the real contact points and impulses, on one fixed scale. The
   concrete and the worn metal are textures made from noise by `tools/make_textures.py`. The simulation does not know about rendering;
   the renderer only reads state.
-- **Size:** the two WebAssembly files are served gzipped and inflated in the browser. Measured first load on a host that does
-  no compression itself: about 7.5 MB transferred ([`DECISIONS.md`](DECISIONS.md), "First-load size").
+- **Size:** the physics engine is served gzipped and inflated in the browser. Measured first load on a host that does
+  no compression itself: about 3.3 MB transferred ([`DECISIONS.md`](DECISIONS.md), "Phones").
 - Static site in TypeScript with Vite. The sounds are synthesized in the browser from the physics contacts; the music is
   generated from note data by instruments written for this project. No audio files, recordings or samples.
 
@@ -151,7 +151,7 @@ The trailer in [`trailer/`](trailer/README.md) shows an earlier look of the game
 - The music notes were transcribed by hand as data from public-domain scores, from memory, and have not been proof-read against
   a printed score. They may contain errors (`MUSIC.md`).
 - Balance and level par values were tuned with bots that play the real rules, not with many human players.
-- First-load time depends on the network: about 7.5 MB is transferred the first time.
+- First-load time depends on the network: about 3.3 MB is transferred the first time.
 - Identical replays were tested in Chromium, Firefox and WebKit through Playwright on one machine. Other browsers and devices
   were not tested, and the new look has not yet been tried on a real phone.
 

@@ -14,7 +14,8 @@ from. It is not part of this game's name, logo or branding.
 | Component | Version | License | Copyright holder | Ships in the site? |
 |---|---|---|---|---|
 | MuJoCo (WebAssembly build, npm `@ttktjmt/mujoco`, imported as `mujoco`) | 3.11.1 | Apache-2.0 | DeepMind Technologies Limited | yes (`assets/mujoco-*.wasm` and its JavaScript glue, inside `assets/index-*.js`) |
-| ONNX Runtime Web (`onnxruntime-web`) | 1.31.1 | MIT | Microsoft Corporation | yes (`assets/ort-wasm-simd-threaded-*.wasm`, `assets/ort.wasm.bundle.min-*.js`) |
+| ONNX Runtime Web (`onnxruntime-web`) | 1.31.1 | MIT | Microsoft Corporation | no (since 0.3.1 only in the tests, which compare our own evaluation of the policy with it) |
+| `expf` of musl libc (in `src/sim/policyKernel.ts`) | algorithm and constants | MIT | Arm Limited | yes (inside `assets/index-*.js`) |
 | three.js (`three`) | 0.188.0 | MIT | three.js authors | yes (tree-shaken into `assets/index-*.js`) |
 | Walking policy `policy.onnx` | upstream commit `1425b15` | Apache-2.0 (repository license) | see below | yes (`model/policy.onnx`) |
 | Unitree G1 robot model (`g1_sim.xml`, `g1_visual.*`) | upstream commit `1425b15`; meshes identical to MuJoCo Menagerie `unitree_g1` | BSD-3-Clause (meshes, MuJoCo Menagerie); Apache-2.0 (mjlab model description) | HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics") | yes (`model/g1_sim.xml`, `model/g1_visual.json`, `model/g1_visual.bin`) |
@@ -45,7 +46,14 @@ Not shipped, and not used: the LAFAN1 dance clip and the dance scene (see "Expli
   miniz (MIT), Eigen (MPL-2.0). Their license texts are in those projects' repositories and in the MuJoCo
   source tree. We did not unpack the `.wasm` file to confirm which of them are linked in.
 
+## expf from musl libc
+
+The exponential function in the policy kernel (`scripts/policy-kernel.mjs`) follows `src/math/expf.c` of musl libc, which comes from
+Arm's optimized routines: Copyright (c) 2017-2018, Arm Limited, SPDX-License-Identifier: MIT. The MIT text is the one below.
+
 ## ONNX Runtime Web
+
+Not shipped with the game since version 0.3.1. It is a development dependency.
 
 - **Package:** `onnxruntime-web` 1.31.1, entry `onnxruntime-web/wasm` (CPU WebAssembly build, one thread, no WebGPU).
 - **License:** MIT. Verified at: `node_modules/onnxruntime-web/package.json` (`"license": "MIT"`) and the
