@@ -25,7 +25,8 @@ State:
 1. [x] Physics 2, bit-identical physics 1 for old links, replay fixtures for both.
 2. [x] Five new things, 24 levels, par values from the bots, Shift, slow motion while aiming.
 3. [x] Drawing: 14 draw calls instead of 165, 42k triangles per frame instead of 198k, resolution follows the frame time.
-4. [ ] All e2e specs, screens at phone and desktop size, private preview, report. Ask before publishing.
+4. [x] Unit tests 185 of 185. E2e in Chromium: all pass but two that failed before this work too: the video export reaches 7.7 fps instead of 15 without a GPU, and two music renders differ by 1.1e-5 (limit 1e-6).
+5. [ ] The owner's yes to publish. Not measured: a real phone, frame rate on a real GPU, sound by ear, people playing levels 13 to 24.
 
 ## Known problems
 - The trailer (`trailer/`) shows the old look and is outdated. It will be redone later. The build and the tests do not depend on it.

@@ -156,7 +156,7 @@ THE SOFTWARE.
   ("the G1 model is Unitree's, BSD-3-Clause"). The `unitree_rl_mjlab` checkout has no license file beside the G1 XML and STL files itself.
   The mjlab description of the model is Apache-2.0 as part of that repository (see the policy entry).
 - **Copyright holder:** HangZhou YuShu TECHNOLOGY CO.,LTD. ("Unitree Robotics").
-- **Changes by us:** simplification of the meshes (decimation, quantization, smoothing of the surface and its normals), splitting of each mesh into its separate shells with a material per shell, baked ambient-occlusion values, one added synthetic ellipsoid (the dark visor in the helmet's empty face opening), removal of the logo plate, removal of visuals from the physics model, additions listed above.
+- **Changes by us:** simplification of the meshes (decimation, a second thinning with meshoptimizer (MIT, build tool only, `scripts/simplify-robot.mjs`), a coarse copy for shadow and reflection, quantization, smoothing of the surface and its normals), splitting of each mesh into its separate shells with a material per shell, baked ambient-occlusion values, one added synthetic ellipsoid (the dark visor in the helmet's empty face opening), removal of the logo plate, removal of visuals from the physics model, additions listed above.
   The names of the copyright holder and its contributors are not used to promote this project (BSD-3-Clause clause 3).
 
 Text of the BSD-3-Clause license as published with the model:
