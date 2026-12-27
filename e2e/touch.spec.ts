@@ -219,7 +219,7 @@ test('no page scroll, zoom, text selection or context menu on the game surface',
   expect(css.overscroll).toBe('none');
   expect(css.overflow).toBe('hidden');
   expect(css.viewport).toContain('user-scalable=no');
-  expect(css.colorScheme).toBe('light');
+  expect(css.colorScheme).toBe('dark');
   const f = await fingers(page);
   // a swipe down from the top of the picture is a pull-to-refresh on a phone; and a long press must not open a menu
   await f.drag({ x: 200, y: 300 }, 0, 400, false);

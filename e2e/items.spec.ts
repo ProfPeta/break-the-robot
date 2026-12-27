@@ -121,7 +121,7 @@ for (const id of ['banana', 'ice'] as const) {
 
 test('vacuum: press where it starts, drag where it drives', async ({ page }) => {
   await open(page, `seed=4&${SLOW}`);
-  await select(page, 'vacuum', /Press where it starts/);
+  await select(page, 'vacuum', /Drag along the floor/);
   const [px] = await world(page, 'robot/pelvis');
   const p = await screenOf(page, px + 1.4, 0.2, 0);
   await drag(page, p, -160, 0);
@@ -134,7 +134,7 @@ test('vacuum: press where it starts, drag where it drives', async ({ page }) => 
 for (const id of ['ball', 'cake', 'fish', 'pan'] as const) {
   test(`${id}: press on the target, drag the way it should fly`, async ({ page }) => {
     await open(page, `seed=5&${SLOW}`);
-    await select(page, id, /Press on the target/);
+    await select(page, id, /Drag from the robot to throw it/);
     const [px] = await world(page, 'robot/pelvis');
     const p = await screenOf(page, px, 0, 1.0);
     await drag(page, p, -170, 0);
@@ -149,7 +149,7 @@ for (const id of ['ball', 'cake', 'fish', 'pan'] as const) {
 
 test('a drag shorter than the minimum is cancelled for drag gestures', async ({ page }) => {
   await open(page, `seed=6&${SLOW}`);
-  await select(page, 'ball', /Press on the target/);
+  await select(page, 'ball', /Drag from the robot to throw it/);
   const p = await torso(page);
   await drag(page, p, config.push.minDragPx - 6, 0);
   await page.waitForTimeout(300);

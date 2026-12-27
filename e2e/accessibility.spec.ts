@@ -50,23 +50,23 @@ test('colour scheme: the hall looks the same on a system set to light', async ({
   await ctx.close();
 });
 
-test('tab order: the nine items, then Levels; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
+test('tab order: the fourteen items, then Levels; every stop shows a focus ring; nothing traps focus', async ({ page, browserName }) => {
   await open(page);
   const order: string[] = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 15; i++) {
     await page.keyboard.press(TAB(browserName));
     order.push(String(await active(page)));
     const r = await ring(page);
     expect(r.style, `ring on ${order.at(-1)}`).not.toBe('none');
     expect(r.width).toBeGreaterThanOrEqual(2);
   }
-  expect(order).toEqual(['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan', 'levels-open']);
+  expect(order).toEqual(['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan', 'bowl', 'crate', 'bar', 'jack', 'swing', 'levels-open']);
   // one more Tab leaves the page (browser UI) or wraps; the focus is not stuck on the last button
   await page.keyboard.press(TAB(browserName));
   expect(await active(page)).not.toBe('levels-open');
   await page.keyboard.press(SHIFT_TAB(browserName));
   await page.keyboard.press(SHIFT_TAB(browserName));
-  expect(['levels-open', 'pan']).toContain(await active(page));
+  expect(['levels-open', 'swing']).toContain(await active(page));
 });
 
 test('toggles carry their state: aria-pressed on mute and on the selected item', async ({ page }) => {

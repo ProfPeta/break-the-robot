@@ -3,7 +3,11 @@
    --ember may stand alone, once per screen, with black text on it. No shadows, no blur, no gradients here. */
 * { box-sizing: border-box; }
 :root { color-scheme: dark; }
-html, body { height: 100%; overflow: hidden; }
+html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+/* the page is a game surface: no scrolling, zooming or selecting under the finger. Panels scroll, and their text can be copied */
+body { touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+dialog, #result, #pick { touch-action: pan-y; }
+dialog, #r-line, input { user-select: text; -webkit-user-select: text; }
 body {
   --out: cubic-bezier(0.16, 1, 0.3, 1);
   --edge: max(16px, env(safe-area-inset-left));
@@ -209,7 +213,7 @@ dialog::backdrop { background: var(--room); }
 }
 @media (min-width: 641px) { @starting-style { #result { opacity: 0; transform: translateX(24px); } } }
 @media (min-width: 641px) and (max-width: 900px) { #items.many { grid-template-columns: repeat(7, minmax(0, 1fr)); max-width: 620px; } #result { width: 380px; padding-left: 24px; padding-right: 24px; } #r-score { font-size: 92px; } }
-@media (max-height: 800px) and (min-width: 641px) { #result { padding-top: 40px; } #r-line { font-size: 24px; margin-top: 14px; } #r-chart { margin-top: 14px; } #r-chart svg { height: 110px; } #result .actions { margin-top: 14px; } }
+@media (max-height: 800px) and (min-width: 641px) { #result { padding-top: 64px; } #r-line { font-size: 24px; margin-top: 14px; } #r-chart { margin-top: 14px; } #r-chart svg { height: 110px; } #result .actions { margin-top: 14px; } }
 /* a phone on its side */
 @media (max-height: 500px) {
   #top { top: 12px; left: 16px; }
