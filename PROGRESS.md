@@ -14,7 +14,7 @@
 - Published: repository and live game on GitHub Pages.
 - The new style (see DECISIONS.md, last section): scene, surfaces, interface, texts, sound, pictures, README, launch texts. Published on `main` and live, checked at phone and desktop size.
 
-## Now: version 0.3.0 (branch only, publish only after the owner's explicit yes)
+## Now: version 0.3.0 (published)
 Owner's request: it is badly optimised, the physics is not realistic, and it is a little boring. Free hand to extend the game.
 
 Measured causes:
@@ -26,7 +26,7 @@ State:
 2. [x] Five new things, 24 levels, par values from the bots, Shift, slow motion while aiming.
 3. [x] Drawing: 14 draw calls instead of 165, 42k triangles per frame instead of 198k, resolution follows the frame time.
 4. [x] Unit tests 185 of 185. E2e in Chromium: all pass but two that failed before this work too: the video export reaches 7.7 fps instead of 15 without a GPU, and two music renders differ by 1.1e-5 (limit 1e-6).
-5. [ ] The owner's yes to publish. Not measured: a real phone, frame rate on a real GPU, sound by ear, people playing levels 13 to 24.
+5. [x] Published from `main` after the owner's yes. Not measured: a real phone, frame rate on a real GPU, sound by ear, people playing levels 13 to 24.
 
 ## Known problems
 - The trailer (`trailer/`) shows the old look and is outdated. It will be redone later. The build and the tests do not depend on it.
