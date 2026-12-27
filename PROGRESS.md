@@ -21,14 +21,11 @@ Measured causes:
 - A foot sank into the thin solid peel of physics 1 and the contact solver threw the 33 kg robot 3.65 m up (7 m/s in one step). Motors also came back in the air whenever the robot pointed up.
 - Simulation costs only 0.7 ms per 20 ms step. The time goes into pixels (floor plus a separate shadow plane, 12 shadow taps, pixel ratio 2) and the robot (97k triangles drawn three times, 165 draw calls).
 
-Plan and state:
-1. [in work] Physics 2: `src/sim/world.ts` builds the world (up to 3 robots, new items), `src/sim/sim.ts` has both physics. Physics 1 must stay bit for bit (tests/fixtures/replay_rounds.json) for old links (version 0.2.0). Next: read the result of `npx vite-node scripts/lab/try-items.ts all`, tune costs in `config.items`, check that nothing flies.
-2. [ ] Finish the new items (bowl, crate, bar, jack, swing) in round.ts, aim.ts, challenge.ts (format for 0.3.0, old links on physics 1), protocol.ts, contacts, sounds, models, icons, bar with 14 items.
-3. [ ] Speed: shadows received by the floor itself, fewer taps, robot as one skinned mesh per material, simplified mesh for shadow and mirror, pixel ratio that goes down and up, no `snapshot()` or layout reads per frame. Measure with `scripts/lab/gpu-cost.mjs` (needs `viewer` in the test hook).
-4. [ ] Time slows down while aiming and at the moment of the fall (only the pace, never the ticks).
-5. [ ] Endless mode "Shift": robots walk to a line, a force budget, three may pass, choose 1 of 3 upgrades every second robot, tougher robots (fast, heavy, grip, two or three in a row), a daily seed.
-6. [ ] Twelve more levels (chapters 5 to 8: heavy tools, robots in a row), new par values for all levels from the bots.
-7. [ ] Tests, screens at phone and desktop size, docs, version 0.3.0, private preview, report.
+State:
+1. [x] Physics 2, bit-identical physics 1 for old links, replay fixtures for both.
+2. [x] Five new things, 24 levels, par values from the bots, Shift, slow motion while aiming.
+3. [x] Drawing: 14 draw calls instead of 165, 42k triangles per frame instead of 198k, resolution follows the frame time.
+4. [ ] All e2e specs, screens at phone and desktop size, private preview, report. Ask before publishing.
 
 ## Known problems
 - The trailer (`trailer/`) shows the old look and is outdated. It will be redone later. The build and the tests do not depend on it.

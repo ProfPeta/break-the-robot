@@ -119,7 +119,7 @@ export const LEVELS: readonly Level[] = [
     id: 1, chapter: 1, title: 'First steps',
     brief: 'Use anything.',
     seed: 101, command: [0.6, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 3, seconds: 20,
-    par: { two: 48.0, three: 30.0 }, unlock: gate(null),
+    par: { two: 32.0, three: 16.0 }, unlock: gate(null),
   },
   {
     id: 2, chapter: 1, title: 'Bare hands',
@@ -149,7 +149,7 @@ export const LEVELS: readonly Level[] = [
     id: 6, chapter: 2, title: 'Hands off',
     brief: 'No pushing.',
     seed: 106, command: [0.6, 0, 0], friction: 1, items: NO_PUSH, maxActions: 3, seconds: 20,
-    par: { two: 36.0, three: 18.0 }, unlock: gate(5),
+    par: { two: 38.0, three: 20.0 }, unlock: gate(5),
   },
   {
     id: 7, chapter: 3, title: 'Sideways',
@@ -161,7 +161,7 @@ export const LEVELS: readonly Level[] = [
     id: 8, chapter: 3, title: 'In circles',
     brief: 'Throw things at it.',
     seed: 108, command: [0.3, 0, 0.6], friction: 1, items: THROWN, maxActions: 3, seconds: 20,
-    par: { two: 32.0, three: 16.0 }, unlock: gate(7),
+    par: { two: 48.0, three: 30.0 }, unlock: gate(7),
   },
   {
     id: 9, chapter: 3, title: 'Standing still',

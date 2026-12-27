@@ -1,7 +1,7 @@
 # Levels
 
 Owner request: instead of only comparing how little force was needed, give the game levels and something competitive
-(see `DECISIONS.md`, "Levels and campaign"). Free play is level 0 and unchanged. There are 12 levels in 4 chapters of 3.
+(see `DECISIONS.md`, "Levels and campaign"). Free play is level 0 and unchanged. There are 24 levels in 8 chapters of 3 (12 until version 0.2.0), and the endless mode Shift (`src/game/shift.ts`).
 No server, no accounts, no leaderboard: competition is stars, par scores, a campaign and a challenge link per level.
 
 Code: `src/game/levels.ts` (the data and the API documented at its top), `src/game/progress.ts` (stars, unlocks, storage),
@@ -29,75 +29,61 @@ robot and a score on level 7 is comparable. A level only turns knobs of the same
 
 * 1 star: the robot fell within the rules (at least one action, at most `maxActions`).
 * 2 stars: impulse at or below `par.two`. 3 stars: at or below `par.three`. Compared on the 0.1 N·s grid the screen shows.
-* A push costs its real impulse (force x time), an item a fixed price (14 to 24 N·s, see `BALANCE.md`), so the cheapest
+* A push costs its real impulse (force x time), an item a fixed price (14 to 40 N·s, see `BALANCE.md`), so the cheapest
   possible win is about 14 N·s and a 3-star par is nearly always "win with one cheap item". Par values are set from the
   look-ahead bot: `par.three` about the bot's median (never below what the items can cost), `par.two` about twice that.
-* A level opens when the previous one has at least one star. The first level of chapter 2, 3, 4 also needs 4, 10, 17 total
-  stars (9, 18, 27 are available before them). 36 stars is the maximum.
+* A level opens when the previous one has at least one star. The first level of every later chapter also needs a total (below).
 
 ## The levels
 
-(Par = 3 stars / 2 stars, in N·s. Friction 1 is the normal floor.)
+Generated from `src/game/levels.ts` and the last run of `scripts/balance-levels.ts` with the second physics (version 0.3.0):
+4 to 8 seeds without any intervention, 24 rounds of random play, 3 rounds of the look-ahead bot on the level's own seed.
 
-| # | Chapter | Title | Command | Friction | Items | Actions | Time | Par | Brief |
-|---|---|---|---|---|---|---|---|---|---|
-| 1 | Calibration | First contact | 0.6, 0, 0 | 1 | all nine | 3 | 20 s | 16 / 32 | Subject walks at a normal pace. Any method is permitted. |
-| 2 | Calibration | Direct contact | 0.6, 0, 0 | 1 | push | 3 | 20 s | 30 / 60 | Only pushes are available. Aim before applying force. |
-| 3 | Calibration | Weather event | 0.6, 0, 0 | 1 | wind | 3 | 20 s | 20 / 40 | Only wind is available. The subject weighs 35 kg. |
-| 4 | Surfaces | Polished floor | 0.6, 0, 0 | 0.5 | all nine | 3 | 20 s | 14 / 28 | The floor has been polished. The subject has not been informed. |
-| 5 | Surfaces | Brisk pace | 0.9, 0, 0 | 1 | all nine | 3 | 20 s | 16 / 32 | Subject walks at 0.9 m/s. Timing is now relevant. |
-| 6 | Surfaces | Hands off | 0.6, 0, 0 | 1 | all but push | 3 | 20 s | 18 / 36 | Direct contact is not permitted. Use the equipment. |
-| 7 | Procedure | Lateral movement | 0, 0.4, 0 | 1 | all nine | 2 | 20 s | 16 / 32 | Subject moves sideways. Two interventions are authorised. |
-| 8 | Procedure | Circular course | 0.3, 0, 0.6 | 1 | ball, cake, fish, pan | 3 | 20 s | 16 / 32 | Subject walks in a circle. Thrown objects only. |
-| 9 | Procedure | Stationary subject | 0, 0, 0 | 1 | all nine | 2 | 20 s | 20 / 40 | Subject is not walking. This is not easier. |
-| 10 | Review | Single attempt | 0.6, 0, 0 | 1 | all nine | 1 | 20 s | 14 / 20 | One intervention. Nothing is retried. |
-| 11 | Review | Wet floor | 0.8, 0, 0 | 0.5 | all but push | 2 | 10 s | 16 / 32 | Slippery floor, brisk pace, ten seconds, two interventions. |
-| 12 | Review | Final assessment | 0.6, 0, 0 | 1 | wind, banana, ice, ball, cake, fish | 1 | 10 s | 16 / 20 | One intervention, ten seconds. No contact, no vacuum, no pan. |
+| # | Chapter | Title | Command | Friction | Robots | Mass | Items | Actions | Time | Par 3 / 2 stars | Alone stays up | Random falls it, median | Bot on the level seed |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | Walking | First steps | 0.6, 0, 0 | 1 | 1 | 1 | the first nine | 3 | 20 s | 16 / 32 | 4/4 | 50%, 52.2 | 100%, 14.0 |
+| 2 | Walking | Bare hands | 0.6, 0, 0 | 1 | 1 | 1 | push | 3 | 20 s | 30 / 60 | 4/4 | 75%, 84.1 | 100%, 29.7 |
+| 3 | Walking | Weather | 0.6, 0, 0 | 1 | 1 | 1 | wind | 3 | 20 s | 20 / 40 | 4/4 | 75%, 60.0 | 100%, 20.0 |
+| 4 | Ground | Polished floor | 0.6, 0, 0 | 0.5 | 1 | 1 | the first nine | 3 | 20 s | 14 / 28 | 4/4 | 75%, 44.0 | 100%, 14.0 |
+| 5 | Ground | In a hurry | 0.9, 0, 0 | 1 | 1 | 1 | the first nine | 3 | 20 s | 16 / 32 | 4/4 | 54%, 58.0 | 100%, 16.0 |
+| 6 | Ground | Hands off | 0.6, 0, 0 | 1 | 1 | 1 | 8 (no push, see code) | 3 | 20 s | 20 / 38 | 4/4 | 54%, 38.0 | 100%, 20.0 |
+| 7 | Balance | Sideways | 0, 0.4, 0 | 1 | 1 | 1 | the first nine | 2 | 20 s | 16 / 32 | 4/4 | 50%, 40.0 | 100%, 14.0 |
+| 8 | Balance | In circles | 0.3, 0, 0.6 | 1 | 1 | 1 | ball, cake, fish, pan | 3 | 20 s | 30 / 48 | 4/4 | 25%, 48.0 | 100%, 30.0 |
+| 9 | Balance | Standing still | 0, 0, 0 | 1 | 1 | 1 | the first nine | 2 | 20 s | 20 / 40 | 4/4 | 25%, 38.0 | 100%, 18.0 |
+| 10 | One try | One chance | 0.6, 0, 0 | 1 | 1 | 1 | the first nine | 1 | 20 s | 14 / 24 | 4/4 | 29%, 24.0 | 100%, 14.0 |
+| 11 | One try | Wet floor | 0.8, 0, 0 | 0.5 | 1 | 1 | 8 (no push, see code) | 2 | 10 s | 28 / 40 | 4/4 | 63%, 32.0 | 100%, 28.0 |
+| 12 | One try | Last question | 0.6, 0, 0 | 1 | 1 | 1 | 6 (no push, see code) | 1 | 10 s | 16 / 20 | 4/4 | 50%, 24.0 | 100%, 16.0 |
+| 13 | Tools | One pin | 0.6, 0, 0 | 1 | 1 | 1 | bowl | 3 | 20 s | 20 / 40 | 8/8 | 63%, 40.0 | 100%, 20.0 |
+| 14 | Tools | Watch your step | 0.6, 0, 0 | 1 | 1 | 1 | crate, bar, jack | 2 | 20 s | 18 / 22 | 8/8 | 100%, 26.0 | 100%, 18.0 |
+| 15 | Tools | Pendulum | 0.6, 0, 0 | 1 | 1 | 1 | swing | 1 | 20 s | 40 / 45 | 8/8 | 75%, 40.0 | 100%, 40.0 |
+| 16 | In a row | Two of them | 0.6, 0, 0 | 1 | 2 | 1 | all fourteen | 3 | 20 s | 22 / 44 | 8/8 | 54%, 58.0 | 100%, 22.0 |
+| 17 | In a row | Domino | 0.6, 0, 0 | 1 | 2 | 1 | all fourteen | 1 | 20 s | 20 / 26 | 8/8 | 4%, 20.0 | 100%, 18.0 |
+| 18 | In a row | Procession | 0.6, 0, 0 | 1 | 3 | 1 | all fourteen | 3 | 20 s | 24 / 48 | 8/8 | 38%, 66.0 | 100%, 20.0 |
+| 19 | Built better | Heavy model | 0.6, 0, 0 | 1 | 1 | 1.5 | all fourteen | 2 | 20 s | 18 / 36 | 8/8 | 71%, 36.0 | 100%, 16.0 |
+| 20 | Built better | Rubber soles | 0.9, 0, 0 | 1.6 | 1 | 1 | 7 (see code) | 2 | 20 s | 30 / 40 | 8/8 | 13%, 34.0 | 100%, 29.9 |
+| 21 | Built better | Crab | 0, 0.4, 0 | 1 | 1 | 1.4 | all fourteen | 1 | 15 s | 16 / 36 | 8/8 | 25%, 40.0 | 100%, 14.0 |
+| 22 | Everything | Two in a hurry | 0.9, 0, 0 | 1 | 2 | 1 | all fourteen | 2 | 10 s | 32 / 48 | 8/8 | 21%, 34.0 | 100%, 32.0 |
+| 23 | Everything | Hands clean | 0.6, 0, 0 | 1 | 3 | 1 | 9 (see code) | 3 | 20 s | 36 / 60 | 8/8 | 4%, 40.0 | 100%, 34.0 |
+| 24 | Everything | End of the line | 0.6, 0, 0 | 1 | 3 | 1.3 | all fourteen | 1 | 15 s | 20 / 26 | 8/8 | 4%, 20.0 | 100%, 20.0 |
 
-Chapter gates: Surfaces 4 stars, Procedure 10, Review 17.
-
-## Validation (bots, real simulation)
-
-`LEVELS=1,2 N_SEEDS=20 N_RANDOM=40 N_GREEDY=20 N_FIXED=5 npx vite-node scripts/balance-levels.ts` (env: `M` candidates per
-item, `K` moments scouted on one-action levels). Three players, all through the real `Round` rules of the level:
-
-* **Alone:** no intervention at all, 20 seeds, full level length plus the settle time: the robot must stay up (>= 95%).
-* **Bot (look-ahead):** at each of its decisions it tries about 64 random uses of the allowed items on a snapshot of the sim,
-  plays 3 s ahead and takes the cheapest that topples the robot (else the most destabilising). On a one-action level it
-  scouts 4 random moments first and takes the best (moment, use) pair. 20 rounds on different seeds, plus 5 to 10 rounds on
-  the level's own seed. It sees the future, so it is an optimistic player. Must win >= 95%.
-* **Random:** a random allowed item at 1 to 3 random moments, random aim, 40 rounds. A weak player, not a human.
-
-| Level | Alone stays up | Bot falls the robot | Bot score p25 / median / p75 (N·s) | Bot on the level's own seed | Bot stars 1/2/3 (of 20) | Random falls it (of 40) | Random stars 1/2/3 |
-|---|---|---|---|---|---|---|---|
-| 1 First contact | 20/20 | 20/20 | 14.0 / 16.0 / 18.0 | 5/5 fell, median 16.0, min 14.0 | 0/6/14 | 23 | 16/6/1 |
-| 2 Direct contact | 20/20 | 20/20 | 26.8 / 30.0 / 34.8 | 5/5 fell, median 28.0, min 14.9 | 0/10/10 | 35 | 28/7/0 |
-| 3 Weather event | 20/20 | 20/20 | 20.0 / 20.0 / 40.0 | 5/5 fell, median 20.0, min 20.0 | 0/5/15 | 24 | 7/7/10 |
-| 4 Polished floor | 20/20 | 20/20 | 14.0 / 14.0 / 14.0 | 5/5 fell, median 14.0, min 14.0 | 0/3/17 | 32 | 19/13/0 |
-| 5 Brisk pace | 20/20 | 20/20 | 14.0 / 16.0 / 28.0 | 10/10 fell, median 16.0, min 14.0 | 3/4/13 | 17 | 12/4/1 |
-| 6 Hands off | 20/20 | 20/20 | 16.0 / 18.0 / 30.0 | 10/10 fell, median 17.0, min 14.0 | 1/7/12 | 16 | 7/7/2 |
-| 7 Lateral movement | 20/20 | 20/20 | 16.0 / 16.0 / 20.0 | 5/5 fell, median 14.0, min 14.0 | 0/7/13 | 16 | 13/3/0 |
-| 8 Circular course | 20/20 | 20/20 | 14.0 / 16.0 / 28.0 | 5/5 fell, median 16.0, min 14.0 | 2/6/12 | 12 | 6/2/4 |
-| 9 Stationary subject | 20/20 | 20/20 | 16.0 / 16.0 / 20.0 | 5/5 fell, median 28.0, min 16.0 | 1/3/16 | 12 | 8/1/3 |
-| 10 Single attempt | 20/20 | 20/20 | 14.0 / 14.0 / 14.0 | 5/5 fell, median 14.0, min 14.0 | 0/1/19 | 9 | 4/5/0 |
-| 11 Wet floor | 20/20 | 20/20 | 14.0 / 14.0 / 28.0 | 5/5 fell, median 16.0, min 14.0 | 0/8/12 | 21 | 8/8/5 |
-| 12 Final assessment | 20/20 | 20/20 | 16.0 / 16.0 / 16.0 | 5/5 fell, median 16.0, min 16.0 | 0/1/19 | 5 | 1/4/0 |
+Gates: the first level of chapters 2 to 8 also needs 4, 10, 17, 22, 28, 35 and 42 stars in total. 72 stars is the maximum.
 
 Reading the table:
 
-* (a) Every level is unwalkable-safe: 20/20 seeds stay up with no intervention (also checked in `tests/levels-round.test.ts`
-  on each level's own seed). (b) The bot wins 20/20 on every level and on every level's own seed. (c) The bot's best result is
-  at or below `par.three` on every level, and `par.three` is its median or a little above (the item prices have a floor of
-  14 N·s, so one-action levels cannot go lower). `par.two` is about twice `par.three`.
-* The bot gets 3 stars in 50 to 95% of its rounds, the random player 3 stars in 0 to 25% and 1 or more stars in 13 to 88%. Random play
-  usually gets a star in chapter 1 and on the polished floor (levels 1 to 4: 58 to 88% fall); from level 5 on it mostly does not
-  (12 to 53%, and 5 of 40 on the final level). That is the difficulty curve; the bot is not a human (it sees 3 s
-  ahead), so a good human sits between the two columns.
-* Level 9 (standing still) is the hardest instance of its scenario: the bot's median on the level's own seed is 28 N·s against
-  16 over other seeds, so its par (20 / 40) sits between the two.
-* The bot's search budget matters: with about 36 trials per decision instead of 64 the medians were higher (level 9: 28 instead
-  of 16, level 2: 56 instead of 30). Par values were set with 64.
-* Not covered: real human play. Per-level playtests by hand would refine `par.two` and `par.three`.
+* No level falls over by itself, and the bot wins every level on its own seed.
+* `par.three` is about what the bot needs, `par.two` about what a good casual round needs. The bot sees 3 s ahead, a person does not.
+* Levels with several robots and one or two tries (17, 22, 23, 24) are hard for random play on purpose: they ask for one thing that
+  reaches everybody, such as the bar.
+* Level 15 (one weight, one try) has a single price, so a fall is three stars. It asks for timing, not for thrift.
+* The samples are small. They show that a level can be won and roughly how hard it is, not a precise difficulty.
+* Not covered: real people. Nobody has played levels 13 to 24 by hand yet.
+
+## Shift
+
+Robots come one after another and must not cross a line 7.5 m away. All force comes from one reserve of 150 N·s. Each fall gives 16
+back, 6 more if one intervention was enough. Three robots may pass. After every second round the player takes one of three changes.
+The robots get faster, heavier, grippier and come in rows; seed and choices decide everything, so a link (`#s=seed.score`) brings the
+same robots. `scripts/balance-shift.ts` plays it with two bots: a casual one stops 4 to 6 robots, a careful one 5 to 18.
 
 ## Changing a level
 

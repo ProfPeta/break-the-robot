@@ -18,7 +18,7 @@ with it. The less light, the better you played.
 ## How to play
 
 1. Press **Start**. A round gives you **3 interventions within 20 seconds** (some levels change that).
-2. Choose an intervention with the keys **1 to 9** or the bar at the bottom, then use it: drag, tap or throw.
+2. Choose an intervention with the number keys or the bar at the bottom, then use it: drag, tap or throw.
 3. If its pelvis tilts more than 70 degrees, it fell: you see it again in slow motion, with your score. If it is still upright 3 seconds after your last
    intervention has settled, it stays standing and the round is over.
 4. **Again** restarts without reloading the page. **Challenge a friend** copies a link to your round. **Save video** records the
@@ -35,23 +35,33 @@ with it. The less light, the better you played.
 | 7 | Cake | Press on the target, drag the way it should fly. |
 | 8 | Fish | Press on the target, drag the way it should fly. |
 | 9 | Frying pan | Press on the target, drag the way it should fly. |
+| 0 | Bowling ball | Press where it starts, drag the way it should roll. |
+| - | Crate | Tap the floor ahead of the robot. |
+| = | Bar | Tap the floor ahead of the robot. |
+| [ | Floor jack | Tap the floor where a foot will land. |
+| ] | Swinging weight | Press where it should hit, drag the way it should swing. |
+
+Time slows down while you aim.
 
 **Aim.** The arrow is the effect: the force or the throw goes where it points, the number at its end is what it costs, and a ring
 shows where a thrown item lands. **Keyboard:** left and right choose the direction, up and down the strength, height
 or distance; Enter, Space or F applies; Escape cancels a drag; R restarts.
 
 **Score.** A push costs its real impulse (force times time, at most 96 N·s). Every other intervention has a fixed price between
-14 and 24 N·s. The prices and how they were measured are in [`BALANCE.md`](BALANCE.md).
+14 and 40 N·s. The prices and how they were measured are in [`BALANCE.md`](BALANCE.md).
 
 **Sound.** By default you hear a quiet room, the robot's steps and its motors. Classical music and mute are under **Levels**. Both
 choices are remembered in the browser.
 
 ## Levels, stars and par
 
-The campaign has 12 levels in four chapters (Walking, Ground, Balance, One try). Each level changes one thing about the
+**Shift** is the endless mode: robots walk to a line, one after another, later in rows. You have one reserve of force, a fall gives some
+of it back, and three may pass. After every second round you take one of three changes. The shift of the day is the same for everyone.
+
+The campaign has 24 levels in eight chapters. Each level changes one thing about the
 same honest physics: a polished floor, a brisker or sideways walk, a robot that stands still, thrown objects only, one single
 attempt, ten seconds. Every level has a fixed robot, so a score on level 7 means the same for everyone; a level earns up to
-three stars (1 for a fall within the rules, 2 and 3 for beating two par scores), 36 in total, and later chapters open with stars.
+three stars (1 for a fall within the rules, 2 and 3 for beating two par scores), 72 in total, and later chapters open with stars.
 Free play is the original game with any item, no rules and nothing recorded. All levels, par values and the bot validation
 are in [`LEVELS.md`](LEVELS.md).
 

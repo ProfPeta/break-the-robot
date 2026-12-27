@@ -4,6 +4,25 @@ All numbers here were measured with the headless tools in `scripts/balance-*.ts`
 (same `Sim` and `Round` classes as the game). Tuned values live in `src/config.ts` (`items`, `push`) and
 in `tools/make_sim_model.py` (item masses, friction, contact softness).
 
+## Version 0.3.0: the second physics
+
+The numbers further down were measured with the first physics, which only old links use now. Prices of the first nine things did not
+change. New: bowling ball 20, crate 18, bar 22, floor jack 26, swinging weight 40 N·s. `scripts/lab/try-items.ts` uses each thing six
+times, well aimed, on a robot that walks at 0.6 m/s. Falls out of six:
+
+| Thing | Falls | Thing | Falls |
+|---|---|---|---|
+| Side push 0.4 / 0.5 / 0.7 of full | 1 / 2 / 6 | Bowling ball, side / front | 4 / 1 |
+| Push from behind 0.5 / 0.7 | 1 / 6 | Crate | 6 |
+| Push from the front 0.5 / 0.7 | 5 / 6 | Bar | 6 |
+| Banana at 0.4 to 0.8 m | 6 | Floor jack | 6 |
+| Ice at three distances | 4, 3, 1 | Weight, side / back / front | 5 / 3 / 6 |
+| Vacuum, side / front | 0 / 3 | Cake, low / high | 0 / 6 |
+
+Highest point the pelvis reached: 1.15 m (0.79 m is standing; 3.65 m with the first physics, when a foot hit the edge of a peel).
+Known weak spots: the pan alone rarely fells anything, the vacuum works only from the front, and crate, bar and jack are reliable
+once they are in the way.
+
 ## Score
 
 Score is the total impulse in N·s, lower is better.

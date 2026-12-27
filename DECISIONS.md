@@ -257,3 +257,16 @@ Not verified: real network speed (the 20 Mbit figure is Chrome's emulation), `De
 - **Panel corners:** the result panel has 2 px rounded corners on purpose. With square, opaque edges Chromium's software compositor dropped the 3D picture behind it.
 - **Pictures:** `scripts/make-media.mjs` makes the GIF, screenshots, social preview and icons from recorded rounds. The trailer is not a source any more.
 - **Not changed:** physics, controls, balance, levels, scoring, record and link format, `config.version`. The replay fixture is the old one and still matches.
+
+## Version 0.3.0: second physics, more things, Shift, speed
+- **Two physics.** Links of version 0.2.0 are played with the first one, bit for bit (`tests/legacy.test.ts` and `e2e/replay.spec.ts` replay 50 rounds recorded by that version; the fixture is never written again). Everything else uses the second. Leaving an old link reloads the page. A level played through an old link gives no stars.
+- **What was wrong with the first physics.** A foot that sank into the thin solid peel was thrown out: the robot flew 3.65 m high. Motors had their full torque at any speed and came back when a fallen robot happened to point up.
+- **What changed** (`src/sim/world.ts`, `src/sim/sim.ts`): banana, ice and jack are zones that change the friction or push one foot, not solid plates. A peel sticks to the foot for 2.4 s. Motor torque falls with joint speed. A robot past 58 degrees gives up for good, braces, and goes limp within a second.
+- **Every round starts clean.** Motor limits of the last round leaked into the solver's first guess of the next one, so a replay differed in its last bits. `reset` now restores them, and derived masses are worked out from an untouched state. Found by the 50-round replay test.
+- **Time** runs at 0.35 while the player aims and 0.4 for the first 28 steps of a fall. Only the pace changes, never the steps, so links and scores are not affected.
+- **New things:** bowling ball, crate, bar, floor jack, swinging weight. They are appended after the first nine, so codes in old links keep their meaning. The bar shows only what a round allows; keys are 1 to 9, 0, -, =, [ and ].
+- **Levels 13 to 24** and new par values for some of levels 1 to 12 (stars are worked out from the best score, so a saved star can change). Seeds, scenarios and items of levels 1 to 12 are untouched.
+- **Shift** is the endless mode, see `LEVELS.md`. A round never starts with less than 24 N·s: the first version could run dry and leave the player watching. The score in a shift link is a claim, it is not replayed.
+- **Robot drawing:** one skinned mesh per material instead of one per part, 31k triangles instead of 69k (`scripts/simplify-robot.mjs`, errors up to about 1.4 mm), and a 6k mesh for the shadow and the reflection. 14 draw calls instead of 165.
+- **Floor:** it receives the shadow itself; the separate shadow plane is gone. 6 shadow taps instead of 12.
+- **Quality** goes down and up again, resolution first. Phones and tablets start one step down. A step up that does not hold is tried again only after twice the time.
