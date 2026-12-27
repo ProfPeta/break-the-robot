@@ -23,7 +23,8 @@ export function siteMeta(publicUrl, colors) {
       root = config.root;
       build = config.command === 'build';
     },
-    transformIndexHtml(source) {
+    // before Vite's own pass: it minifies the inline style, and the comment that marks the place would be gone
+    transformIndexHtml: { order: 'pre', handler(source) {
       const html = source.replace('/*tokens*/', tokens).replace('%room%', colors.room);
       if (!base || !build) return html;
       const tags = [
@@ -36,6 +37,11 @@ export function siteMeta(publicUrl, colors) {
       return html
         .replace('<meta name="twitter:card" content="summary" />', '<meta name="twitter:card" content="summary_large_image" />')
         .replace('</head>', `    ${tags}\n  </head>`);
+    } },
+    /** A page without its colors still runs, so nothing else would notice: stop the build. */
+    writeBundle(options) {
+      const html = readFileSync(resolve(options.dir, 'index.html'), 'utf8');
+      for (const k of Object.keys(colors)) if (!html.includes(`--${k.replace(/[A-Z]/g, (c) => '-' + c.toLowerCase())}:`)) throw new Error(`the built page has no color "${k}"`);
     },
     generateBundle() {
       if (!base) return;

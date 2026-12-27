@@ -28,7 +28,7 @@ const TOTAL = FILM.total;
 if (cmd === 'join') {
   const [dir, wav, out] = args;
   execFileSync('ffmpeg', ['-v', 'error', '-y', '-framerate', String(FPS), '-i', join(dir, '%04d.jpg'), '-i', wav,
-    '-vf', 'noise=alls=4:allf=t,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', '17', '-c:a', 'aac', '-b:a', '192k',
+    '-vf', 'noise=alls=3:allf=t,format=yuv420p', '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-c:a', 'aac', '-b:a', '192k',
     '-af', 'acompressor=threshold=-20dB:ratio=3:attack=4:release=140:makeup=2,loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000', '-movflags', '+faststart', '-t', String(TOTAL), out], { stdio: 'inherit' });
   process.exit(0);
 }
