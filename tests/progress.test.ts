@@ -112,11 +112,11 @@ describe('applyResult', () => {
 
   it('all levels open and totals add up when everything is mastered', () => {
     const all = withStars(LEVELS.map((l) => l.id), 3);
-    expect(totalStars(all)).toBe(36);
-    expect(completed(all)).toBe(12);
-    expect(unlockedLevels(all)).toHaveLength(12);
+    expect(totalStars(all)).toBe(72);
+    expect(completed(all)).toBe(24);
+    expect(unlockedLevels(all)).toHaveLength(24);
     expect(totalScore(all)).toBeCloseTo(LEVELS.reduce((a, l) => a + l.par.three, 0), 9);
-    expect(CHAPTERS.map((c) => isChapterUnlocked(all, c.id))).toEqual([true, true, true, true]);
+    expect(CHAPTERS.map((c) => isChapterUnlocked(all, c.id))).toEqual(CHAPTERS.map(() => true));
   });
 
   it('level 1 is open on a fresh profile and only level 1', () => {

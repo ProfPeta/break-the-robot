@@ -386,7 +386,9 @@ export class Sim {
         m.body_mass[b.body] = b.mass * k;
         for (let i = 0; i < 3; i++) m.body_inertia[3 * b.body + i] = b.inertia[i]! * k;
       }
-      this.mj.mj_setConst(m, this.data); // derived masses; it also resets the state, which `reset` does next anyway
+      // derived masses, worked out from the untouched state (the last round must leave nothing in them)
+      this.mj.mj_resetData(m, this.data);
+      this.mj.mj_setConst(m, this.data);
       this.massScale = k;
     }
   }
@@ -417,6 +419,8 @@ export class Sim {
         else qpos.set([ROBOT_PARK[i]!, 0, 50], r.q0);
         for (const b of r.bodies) model.body_gravcomp[b] = on ? 0 : 1;
         this.setGain(i, 1);
+        // the limits follow the joint speeds of the last round: the solver's first guess below must not see them
+        for (let j = 0; j < N; j++) model.actuator_forcerange.set([-this.torque[j]!, this.torque[j]!], 2 * r.act[j]!);
       });
     }
     const qpos = data.qpos;

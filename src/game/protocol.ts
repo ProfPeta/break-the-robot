@@ -37,7 +37,7 @@ export interface RoundSummary {
 }
 
 const NOUN: Record<ItemKind, string> = {
-  push: 'push', wind: 'wind', banana: 'banana', ice: 'ice', vacuum: 'vacuum', ball: 'ball', cake: 'cake', fish: 'fish', pan: 'pan', bowl: 'bowling ball', crate: 'crate', bar: 'bar', jack: 'jack', swing: 'weight',
+  push: 'push', wind: 'wind', banana: 'banana', ice: 'ice', vacuum: 'vacuum', ball: 'ball', cake: 'cake', fish: 'fish', pan: 'pan', bowl: 'ball', crate: 'crate', bar: 'bar', jack: 'jack', swing: 'weight',
 };
 const FROM: Record<Side, string> = { front: 'the front', back: 'behind', left: 'the left', right: 'the right' };
 const TO: Record<Side, string> = { front: 'forward', back: 'backward', left: 'to the left', right: 'to the right' };

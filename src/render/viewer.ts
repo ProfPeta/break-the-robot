@@ -6,7 +6,7 @@ import { NO_FORCE, type ForceFrame, type ForceLight } from './force';
 import { setForceLight } from './forceShader';
 import { MAX_GROUND_LIGHTS, MAX_LIGHTS } from './pressure';
 import { addStudio, type BlobSpec, CONTACT_BODIES, ContactShadows, Hall, ITEM_BLOBS, makeFloor, makeMirrorUniforms, WindStreaks, windShape } from './lab';
-import { QualityGovernor, type QualityStep } from './quality';
+import { QUALITY_STEPS, QualityGovernor, type QualityStep } from './quality';
 import { SHADOW_TIERS, SunShadow } from './shadows';
 import { createItemModel, itemKindOf, prepareItemModels } from './itemModels';
 import { buildRobot, loadRobotVisual, robotMaterials, robotVisualIfLoaded, type RobotMeshes, type RobotVisualData } from './robotVisual';
@@ -123,7 +123,10 @@ export class Viewer {
     // quality: the offscreen video viewer always draws at full quality; the live one starts there and steps down if frames run long
     const forced = this.fixedSize ? null : new URLSearchParams(location.search).get('quality');
     const startTier = forced !== null && /^[0-2]$/.test(forced) ? Number(forced) : 0;
-    this.renderer.setPixelRatio(this.fixedSize ? 1 : this.ratio(startTier, 1));
+    // a phone or a tablet starts one step down and may climb; everything else starts at the top
+    const first = !this.fixedSize && forced === null && matchMedia('(pointer: coarse)').matches ? 1 : 0;
+    this.scale = QUALITY_STEPS[first]!.scale;
+    this.renderer.setPixelRatio(this.fixedSize ? 1 : this.ratio(startTier, this.scale));
     host.appendChild(this.renderer.domElement);
     this.camera.up.set(0, 0, 1);
     addStudio(this.scene, this.renderer);
@@ -132,7 +135,7 @@ export class Viewer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.tier = startTier;
-    this.governor = this.fixedSize || forced !== null ? null : new QualityGovernor((q) => this.setQuality(q));
+    this.governor = this.fixedSize || forced !== null ? null : new QualityGovernor((q) => this.setQuality(q), first);
     this.renderer.shadowMap.autoUpdate = false; // drawn together with the mirror, from the coarse robot
     this.force = robotMaterials(this.renderer).force;
     this.floorMesh = makeFloor(this.force, this.mirror);

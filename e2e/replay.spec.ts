@@ -14,7 +14,10 @@ import { config } from '../src/config';
 import { levelPhysics } from '../src/game/levels';
 import type { ReplayFixture } from '../scripts/make-replay-fixture';
 
-const fixture = JSON.parse(readFileSync(resolve(import.meta.dirname, '../tests/fixtures/replay_rounds.json'), 'utf8')) as ReplayFixture;
+const read = (name: string) => JSON.parse(readFileSync(resolve(import.meta.dirname, '../tests/fixtures', name), 'utf8')) as ReplayFixture;
+const current = read('replay_rounds.json');
+/** Recorded by version 0.2.0 and never written again: old links must play as they did. */
+const legacy = read('replay_legacy.json');
 /** Same as `fingerprint` in scripts/make-replay-fixture.ts (keep in sync): tells a stale fixture from a real divergence. */
 const fnv = (bytes: Uint8Array): string => {
   let h = 0x811c9dc5;
@@ -31,14 +34,14 @@ const staleParts = (): string[] => {
     config: fnv(new TextEncoder().encode(JSON.stringify({ sim: c.sim, round: c.round, push: c.push, items: c.items, version: c.version }))),
     levels: fnv(new TextEncoder().encode(JSON.stringify(levelPhysics()))),
   };
-  return Object.keys(now).filter((k) => now[k] !== fixture.fingerprint[k]);
+  return Object.keys(now).filter((k) => now[k] !== current.fingerprint[k]);
 };
 
-const COUNT = Math.min(Number(process.env.ROUNDS ?? fixture.rounds.length), fixture.rounds.length);
+const COUNT = Math.min(Number(process.env.ROUNDS ?? current.rounds.length), current.rounds.length);
 
 interface Outcome { index: number; hash: string; firstBadTick: number | null; matches: boolean; ms: number }
 
-test(`${COUNT} recorded rounds replay to the recorded hash in the browser engine`, async ({ page }, info) => {
+for (const [fixture, physics] of [[current, 2], [legacy, 1]] as const) test(`${COUNT} recorded rounds of version ${fixture.version} replay to the recorded hash in the browser engine`, async ({ page }, info) => {
   // A blank page on the dev server's origin: module imports work, the game does not run next to the test.
   await page.route('**/__replay_blank.html', (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>replay</title>' }));
   await page.goto('/__replay_blank.html');
@@ -46,11 +49,11 @@ test(`${COUNT} recorded rounds replay to the recorded hash in the browser engine
 
   // The first visit may make Vite re-optimise its dependencies and reload the page; retry once if that happens.
   const run = () => page.evaluate(
-    async ({ rounds, every }) => {
+    async ({ rounds, every, physics }) => {
       const load = new Function('p', 'return import(p)') as (p: string) => Promise<any>;
       const { loadSim } = await load('/src/loadSim.ts');
       const { replay } = await load('/src/game/record.ts');
-      const sim = await loadSim();
+      const sim = await loadSim(undefined, physics);
       const out: Outcome[] = [];
       for (let index = 0; index < rounds.length; index++) {
         const { record, checkpoints } = rounds[index]!;
@@ -65,7 +68,7 @@ test(`${COUNT} recorded rounds replay to the recorded hash in the browser engine
       }
       return out;
     },
-    { rounds, every: fixture.checkpointEvery },
+    { rounds, every: fixture.checkpointEvery, physics },
   );
   let outcomes: Outcome[];
   try {
@@ -79,7 +82,7 @@ test(`${COUNT} recorded rounds replay to the recorded hash in the browser engine
   const bad = outcomes.filter((o) => !o.matches);
   const secs = outcomes.reduce((a, o) => a + o.ms, 0) / 1000;
   console.log(`[${info.project.name}] ${outcomes.length - bad.length}/${outcomes.length} rounds replayed to the recorded final hash (${secs.toFixed(1)} s)`);
-  const stale = staleParts();
+  const stale = physics === 2 ? staleParts() : [];
   if (bad.length && stale.length) {
     console.log(`[${info.project.name}] NOTE: the fixture is STALE (${stale.join(', ')} changed since it was generated), so judge nothing yet. Regenerate: npx vite-node scripts/make-replay-fixture.ts`);
   } else if (bad.length) {

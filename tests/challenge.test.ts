@@ -5,7 +5,7 @@ import {
   quantizeChallenge, serializeChallenge, type Challenge,
 } from '../src/game/challenge';
 import { levelById, LEVELS } from '../src/game/levels';
-import { ITEM_ORDER, placeOf, pushOf, throwOf, vacuumOf, windOf, type ThrownId } from '../src/game/items';
+import { ITEM_ORDER, bowlOf, placeOf, pushOf, swingOf, throwOf, vacuumOf, windOf, type ThrownId } from '../src/game/items';
 import type { Intervention } from '../src/game/round';
 import { Rng } from '../src/sim/rng';
 import { ITEMS, randomUse } from '../scripts/balance-lib';
@@ -167,7 +167,13 @@ describe('decoder as a trust boundary: hostile input is rejected without throwin
   });
 
   it('bad kinds and bodies', () => {
-    fail(raw(body(head(), [9, 0])), /unknown item/);
+    fail(raw(body(head(), [ITEM_ORDER.length, 0])), /unknown item/);
+    // version 0.2.0 had nine things, one robot and twelve levels
+    const old = config.legacyVersion;
+    fail(raw(body(head({ version: old }), [9, 0])), /unknown item/);
+    fail(raw(body(head({ version: old }), [KIND.push!, 0, 6, ...mm(1), ...mm(0), ...mm(0), 6])), /body/);
+    fail(raw(body(head({ version: old, level: 13, seed: 113, count: 0 }))), /unknown level/);
+    expect(raw(body(head({ version: old }), okPush(5))).ok).toBe(true);
     fail(raw(body(head(), [255, 0])), /unknown item/);
     fail(raw(body(head(), [KIND.push!, 0, 7, ...mm(1), ...mm(0), ...mm(0), 6])), /body/);
     fail(raw(body(head(), [KIND.push!, 0, 255, ...mm(1), ...mm(0), ...mm(0), 6])), /body/);
@@ -331,7 +337,8 @@ describe('levels in challenge links', () => {
     for (const l of LEVELS) {
       const item = l.items[0]!;
       const iv = item === 'push' ? pushOf('robot/pelvis', [1, 0], 0.5) : item === 'wind' ? windOf([1, 0]) : item === 'banana' || item === 'ice' ? placeOf(item, 2, 0, 0.3)
-        : item === 'vacuum' ? vacuumOf(2, 1, [0, -1])   : throwOf(item as ThrownId, [2, 0, 0.7], [1, 0]);
+        : item === 'vacuum' ? vacuumOf(2, 1, [0, -1]) : item === 'bowl' ? bowlOf(2, 1, [0, -1]) : item === 'swing' ? swingOf(2, 0, [1, 0])
+        : item === 'crate' || item === 'bar' || item === 'jack' ? placeOf(item, 2, 0, 0.3) : throwOf(item as ThrownId, [2, 0, 0.7], [1, 0]);
       const c: Challenge = { v: config.version, level: l.id, seed: l.seed, inputs: [{ ...iv, tick: 100 } as Intervention] };
       const s = encodeChallenge(c);
       expect(decodeChallenge(s)).toEqual({ ok: true, value: c });

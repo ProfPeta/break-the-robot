@@ -166,9 +166,6 @@ dialog::backdrop { background: var(--room); }
 .tile.locked .t { color: var(--muted); font-weight: 400; }
 .tile.locked:hover { background: none; }
 .tile.locked:hover .n, .tile.locked:hover .why { color: var(--muted); }
-#lv-free { margin-top: 28px; }
-#lv-free .t { grid-column: 1 / 3; }
-#lv-free .s { grid-column: 3; grid-row: 1; }
 #sound { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 28px; }
 #about-panel p { max-width: 34em; }
 #about-panel .lead { font-weight: 500; font-size: 24px; line-height: 1.16; letter-spacing: -0.02em; margin: 8px 0 16px; }
@@ -211,7 +208,7 @@ dialog::backdrop { background: var(--room); }
   .chapter .tile .stars3 { grid-column: 2; grid-row: 1; }
 }
 @media (min-width: 641px) { @starting-style { #result { opacity: 0; transform: translateX(24px); } } }
-@media (min-width: 641px) and (max-width: 900px) { #result { width: 380px; padding-left: 24px; padding-right: 24px; } #r-score { font-size: 92px; } }
+@media (min-width: 641px) and (max-width: 900px) { #items.many { grid-template-columns: repeat(7, minmax(0, 1fr)); max-width: 620px; } #result { width: 380px; padding-left: 24px; padding-right: 24px; } #r-score { font-size: 92px; } }
 @media (max-height: 800px) and (min-width: 641px) { #result { padding-top: 40px; } #r-line { font-size: 24px; margin-top: 14px; } #r-chart { margin-top: 14px; } #r-chart svg { height: 110px; } #result .actions { margin-top: 14px; } }
 /* a phone on its side */
 @media (max-height: 500px) {

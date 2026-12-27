@@ -119,7 +119,7 @@ export const LEVELS: readonly Level[] = [
     id: 1, chapter: 1, title: 'First steps',
     brief: 'Use anything.',
     seed: 101, command: [0.6, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 3, seconds: 20,
-    par: { two: 32.0, three: 16.0 }, unlock: gate(null),
+    par: { two: 48.0, three: 30.0 }, unlock: gate(null),
   },
   {
     id: 2, chapter: 1, title: 'Bare hands',
@@ -173,13 +173,13 @@ export const LEVELS: readonly Level[] = [
     id: 10, chapter: 4, title: 'One chance',
     brief: 'You have one try.',
     seed: 110, command: [0.6, 0, 0], friction: 1, items: ALL_ITEMS, maxActions: 1, seconds: 20,
-    par: { two: 20.0, three: 14.0 }, unlock: gate(9, 17),
+    par: { two: 24.0, three: 14.0 }, unlock: gate(9, 17),
   },
   {
     id: 11, chapter: 4, title: 'Wet floor',
     brief: 'Slippery floor, ten seconds.',
     seed: 111, command: [0.8, 0, 0], friction: 0.5, items: NO_PUSH, maxActions: 2, seconds: 10,
-    par: { two: 32.0, three: 16.0 }, unlock: gate(10),
+    par: { two: 40.0, three: 28.0 }, unlock: gate(10),
   },
   {
     id: 12, chapter: 4, title: 'Last question',
@@ -212,7 +212,7 @@ export const LEVELS: readonly Level[] = [
     par: { two: 44.0, three: 22.0 }, unlock: gate(15, 28),
   },
   {
-    id: 17, chapter: 6, title: 'Follow the leader',
+    id: 17, chapter: 6, title: 'Domino',
     brief: 'Two robots, one try.',
     seed: 117, command: [0.6, 0, 0], friction: 1, robots: 2, items: EVERY, maxActions: 1, seconds: 20,
     par: { two: 26.0, three: 20.0 }, unlock: gate(16),
@@ -239,13 +239,13 @@ export const LEVELS: readonly Level[] = [
     id: 21, chapter: 7, title: 'Crab',
     brief: 'Heavy, and it walks sideways.',
     seed: 121, command: [0, 0.4, 0], friction: 1, mass: 1.4, items: EVERY, maxActions: 1, seconds: 15,
-    par: { two: 40.0, three: 20.0 }, unlock: gate(20),
+    par: { two: 36.0, three: 16.0 }, unlock: gate(20),
   },
   {
     id: 22, chapter: 8, title: 'Two in a hurry',
     brief: 'Two fast ones, ten seconds.',
     seed: 122, command: [0.9, 0, 0], friction: 1, robots: 2, items: EVERY, maxActions: 2, seconds: 10,
-    par: { two: 40.0, three: 24.0 }, unlock: gate(21, 42),
+    par: { two: 48.0, three: 32.0 }, unlock: gate(21, 42),
   },
   {
     id: 23, chapter: 8, title: 'Hands clean',
@@ -257,7 +257,7 @@ export const LEVELS: readonly Level[] = [
     id: 24, chapter: 8, title: 'End of the line',
     brief: 'Three heavy robots, one try.',
     seed: 124, command: [0.6, 0, 0], friction: 1, robots: 3, mass: 1.3, items: EVERY, maxActions: 1, seconds: 15,
-    par: { two: 26.0, three: 22.0 }, unlock: gate(23),
+    par: { two: 26.0, three: 20.0 }, unlock: gate(23),
   },
 ];
 

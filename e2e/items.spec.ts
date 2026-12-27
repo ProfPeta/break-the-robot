@@ -52,10 +52,10 @@ async function expectOne(page: Page, kind: string, cost: number | 'push') {
   return i;
 }
 
-test('item bar: nine real buttons, push selected, costs from the config, keys 1-9', async ({ page, browserName }) => {
+test('item bar: fourteen real buttons, push selected, costs from the config, keys 1-9', async ({ page, browserName }) => {
   await open(page, `seed=1&${SLOW}`);
   const buttons = page.locator('#items button');
-  expect(await buttons.count()).toBe(9);
+  expect(await buttons.count()).toBe(14);
   for (const [n, id] of ITEM_ORDER.entries()) {
     const b = buttons.nth(n);
     await expect(b).toHaveAttribute('data-item', id);

@@ -33,7 +33,7 @@ async function pushToFall(page: Page) {
 
 const DONE_1 = { v: 1, levels: { 1: { best: 15, stars: 3 } } };
 
-test('first visit lands on level 1: its brief, its goal and all nine items', async ({ page }) => {
+test('first visit lands on level 1: its brief, its goal and nine items', async ({ page }) => {
   await open(page);
   expect(await levelNow(page)).toBe(1);
   await expect(page.locator('#hud-kind')).toHaveText('Level');
@@ -57,7 +57,7 @@ test('completing level 1 gives a star and opens level 2 in the select', async ({
   const t2 = page.locator('#levels-panel .tile[data-level="2"]');
   await expect(t2).not.toHaveAttribute('aria-disabled', 'true');
   await expect(page.locator('#levels-panel .tile[data-level="1"] .st.on').first()).toBeVisible();
-  await expect(page.locator('#lv-summary')).toContainText('1 / 12');
+  await expect(page.locator('#lv-summary')).toContainText('1 / 24');
   // choosing it starts it: pushes only
   await t2.click();
   await expect(page.locator('#levels-panel')).not.toBeVisible();
@@ -91,7 +91,7 @@ test('item restrictions are enforced in the bar and by the keys', async ({ page 
   for (const id of ['wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan']) {
     const b = page.locator(`#items button[data-item="${id}"]`);
     await expect(b).toBeDisabled();
-    await expect(b).toHaveClass(/\bn\b/);
+    await expect(b).toBeHidden(); // only what the level allows is on the bar
   }
   await page.keyboard.press('4'); // ice
   expect(await page.evaluate(() => (window as any).btr.item())).toBe('push');
@@ -141,7 +141,7 @@ test('free play is a mode inside the select and never touches the campaign progr
   expect(await levelNow(page)).toBe(0);
   await expect(page.locator('#hud-kind')).toHaveText('Free play');
   await expect(page.locator('#hud-goal')).toBeEmpty();
-  await expect(page.locator('#items button:not([disabled])')).toHaveCount(9);
+  await expect(page.locator('#items button:not([disabled])')).toHaveCount(14);
   await pushToFall(page);
   await expect(page.locator('#r-stars')).toBeHidden();
   await expect(page.locator('#next')).toBeHidden();
@@ -154,7 +154,7 @@ test('corrupt or blocked storage is survived: level 1, an empty select, no error
   await open(page, '', '', '{"v":1,"levels":{"1":{"best":"x","stars":9},"99":[]}}garbage');
   expect(await levelNow(page)).toBe(1);
   await page.locator('#levels-open').click();
-  await expect(page.locator('#lv-summary')).toContainText('0 / 36');
+  await expect(page.locator('#lv-summary')).toContainText('0 / 72');
   await expect(page.locator('#levels-panel .tile[data-level="2"]')).toHaveAttribute('aria-disabled', 'true');
   expect(errors).toEqual([]);
 });

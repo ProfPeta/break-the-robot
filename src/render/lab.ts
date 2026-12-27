@@ -93,7 +93,7 @@ const POOLS_GLSL = 'float pool(float x) { float t = 0.5 + 0.5 * cos((x - 1.0) * 
  * the lamps where it is polished, less where it is worn. A strong force on the robot also reaches the floor under it.
  */
 export function makeFloor(force?: ForceUniforms, mirror: MirrorUniforms = makeMirrorUniforms()): THREE.Mesh {
-  const mat = new THREE.MeshLambertMaterial({ color: '#ffffff' }) // its gloss is made below, for a fraction of the price of a general one;
+  const mat = new THREE.MeshLambertMaterial({ color: '#ffffff' }); // its gloss is made below, for a fraction of the price of a general one
   const focus = { value: new THREE.Vector2() };
   mat.userData['uFocus'] = focus;
   mat.onBeforeCompile = (sh) => {

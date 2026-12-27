@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { GENERAL, TEMPLATES, linesFor, resultLine, type ItemKind, type RoundSummary, type Side } from '../src/game/protocol';
 import { Rng } from '../src/sim/rng';
 
-const KINDS: ItemKind[] = ['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'];
+const KINDS: ItemKind[] = ['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan', 'bowl', 'crate', 'bar', 'jack', 'swing'];
 const SIDES: Side[] = ['front', 'back', 'left', 'right'];
 const BANNED = [/unitree/i, /!/, /\bmeme/i, /\blol\b/i, /attack|culprit|certified|\bsafe|danger|proven|AI-powered|leader|revolution/i, /coming/i];
 const words = (s: string) => s.trim().split(/\s+/).length;
@@ -23,7 +23,11 @@ for (const kind of KINDS) for (const won of [true, false]) for (const touched of
     { kind: 'fish', impulse: 16, touched, direction: 'right' },
     { kind, impulse: score, touched, direction: SIDES[n], force: kind === 'push' ? score * 8.33 : undefined },
   ] as RoundSummary['items']).slice(3 - n);
-  for (const side of SIDES) grid.push({ won, score: n ? score : 0, seconds: 8.4 + n, delay: won && n ? delay : undefined, items, fellTo: won ? side : undefined, maxActions: 3 });
+  for (const side of SIDES) {
+    const s: RoundSummary = { won, score: n ? score : 0, seconds: 8.4 + n, delay: won && n ? delay : undefined, items, fellTo: won ? side : undefined, maxActions: 3 };
+    grid.push(s);
+    for (const robots of [2, 3]) grid.push({ ...s, robots, down: won ? robots : n ? 1 : 0 }, { ...s, robots, down: won ? robots : 0 });
+  }
 }
 
 describe('result lines: the pool', () => {
