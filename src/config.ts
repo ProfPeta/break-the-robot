@@ -87,5 +87,10 @@ export const config = {
     cake: { cost: 18, speed: 8 },
     fish: { cost: 16, speed: 9 },
     pan: { cost: 14, speed: 10 },
+    bowl: { cost: 20, speed: 6 },
+    crate: { cost: 18 },
+    bar: { cost: 22 },
+    jack: { cost: 26 },
+    swing: { cost: 40 },
   },
 } as const;

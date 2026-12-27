@@ -6,8 +6,14 @@
 import { config } from '../config';
 import type { NewIntervention } from './round';
 
-export type ItemId = 'push' | 'wind' | 'banana' | 'ice' | 'vacuum' | 'ball' | 'cake' | 'fish' | 'pan';
-export const ITEM_ORDER: readonly ItemId[] = ['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'];
+export type ItemId = 'push' | 'wind' | 'banana' | 'ice' | 'vacuum' | 'ball' | 'cake' | 'fish' | 'pan' | 'bowl' | 'crate' | 'bar' | 'jack' | 'swing';
+/** The first nine are those of version 0.2.0. The order is part of the challenge format: only add at the end. */
+export const ITEM_ORDER: readonly ItemId[] = ['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan', 'bowl', 'crate', 'bar', 'jack', 'swing'];
+/** What lies on the floor or is dropped there. */
+export type PlacedId = 'banana' | 'ice' | 'crate' | 'bar' | 'jack';
+export type ThrownId = 'ball' | 'cake' | 'fish' | 'pan';
+export const isPlaced = (i: ItemId): i is PlacedId => ITEM_GESTURE[i] === 'tap-floor';
+export const isThrown = (i: ItemId): i is ThrownId => ITEM_GESTURE[i] === 'drag-aim';
 
 /** What the player has to do with each item. */
 export const ITEM_GESTURE: Record<ItemId, 'drag-body' | 'drag-direction' | 'tap-floor' | 'drag-floor' | 'drag-aim'> = {
@@ -20,11 +26,16 @@ export const ITEM_GESTURE: Record<ItemId, 'drag-body' | 'drag-direction' | 'tap-
   cake: 'drag-aim',
   fish: 'drag-aim',
   pan: 'drag-aim',
+  bowl: 'drag-floor', // like the vacuum: where it starts, where it rolls
+  crate: 'tap-floor',
+  bar: 'tap-floor',
+  jack: 'tap-floor',
+  swing: 'drag-floor', // press where it should pass, drag the way it should swing
 };
 
 export const ITEM_LABEL: Record<ItemId, string> = {
   push: 'Push', wind: 'Wind gust', banana: 'Banana peel', ice: 'Ice patch', vacuum: 'Robot vacuum',
-  ball: 'Ball', cake: 'Cake', fish: 'Fish', pan: 'Frying pan',
+  ball: 'Ball', cake: 'Cake', fish: 'Fish', pan: 'Frying pan', bowl: 'Bowling ball', crate: 'Wooden crate', bar: 'Steel bar', jack: 'Floor jack', swing: 'Swinging weight',
 };
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -52,7 +63,7 @@ export const windOf = (dir: readonly [number, number]): NewIntervention => ({
   ticks: config.items.wind.ticks,
 });
 
-export const placeOf = (item: 'banana' | 'ice', x: number, y: number, yaw: number): NewIntervention => ({
+export const placeOf = (item: PlacedId, x: number, y: number, yaw: number): NewIntervention => ({
   kind: 'place', item, x: r3(x), y: r3(y), quat: yawQuat(yaw),
 });
 
@@ -60,6 +71,16 @@ export const vacuumOf = (x: number, y: number, dir: readonly [number, number]): 
   kind: 'vacuum', x: r3(x), y: r3(y), heading: unit(dir[0], dir[1]),
   speed: config.items.vacuum.speed, ticks: config.items.vacuum.ticks,
 });
+
+export const bowlOf = (x: number, y: number, dir: readonly [number, number]): NewIntervention => ({
+  kind: 'bowl', x: r3(x), y: r3(y), heading: unit(dir[0], dir[1]), speed: config.items.bowl.speed,
+});
+
+export const swingOf = (x: number, y: number, dir: readonly [number, number]): NewIntervention => ({
+  kind: 'swing', x: r3(x), y: r3(y), heading: unit(dir[0], dir[1]),
+});
+/** Seconds from letting the weight go to its lowest point (a 3.2 m cable, 50 degrees). */
+export const SWING_TIME = 0.94;
 
 const G = 9.81;
 /** Distance behind the target the thrown object starts from, in metres. */

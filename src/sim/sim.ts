@@ -14,6 +14,7 @@ import type * as Ort from 'onnxruntime-web/wasm';
 import { config } from '../config';
 import { PHASE_TABLE } from './phaseTable';
 import { Rng } from './rng';
+import { POOL, ROBOT_PARK, ROBOT_PREFIX, SWING, buildWorld } from './world';
 
 export const JOINT_NAMES = [
   'left_hip_pitch', 'left_hip_roll', 'left_hip_yaw', 'left_knee', 'left_ankle_pitch', 'left_ankle_roll',
@@ -33,12 +34,16 @@ const STEPS_PER_PERIOD = 30; // 0.6 s gait clock at 50 Hz
 /** cos(70 degrees): the pelvis is "down" once its up axis has a z component below this. */
 const COS_FALL = 0.3420201433256688;
 
-export const FREE_ITEMS = ['ball', 'cake', 'fish', 'pan', 'vacuum'] as const;
-export const PLACED_ITEMS = ['banana', 'ice'] as const;
+/** 1: the game up to version 0.2.0, kept bit for bit so that old challenge links replay. 2: see world.ts and `Sim.substep2`. */
+export type Physics = 1 | 2;
+export const FREE_ITEMS = ['ball', 'cake', 'fish', 'pan', 'vacuum', 'bowl', 'crate', 'swing'] as const;
+export const PLACED_ITEMS = ['banana', 'ice', 'bar', 'jack'] as const;
 export type FreeItem = (typeof FREE_ITEMS)[number];
 export type PlacedItem = (typeof PLACED_ITEMS)[number];
 export type ThrownItem = 'ball' | 'cake' | 'fish' | 'pan';
 const SLOTS = 3;
+const FREE_1: readonly FreeItem[] = ['ball', 'cake', 'fish', 'pan', 'vacuum'];
+const PLACED_1: readonly PlacedItem[] = ['banana', 'ice'];
 
 /** Bodies the wind gust pushes, with the share of the force each one takes (the shares sum to 1). */
 const WIND_BODIES: readonly (readonly [string, number])[] = [
@@ -63,7 +68,15 @@ export interface Scenario {
    * parameters win over the floor's (higher geom priority), so they are what is scaled; the floor is scaled too.
    */
   friction: number;
+  /** Physics 2 only. How many robots walk, one behind the other (1..3, default 1), and how far apart (metres, default 0.95). */
+  robots?: number;
+  spacing?: number;
+  /** Physics 2 only. Multiplier on the mass of the robots (default 1). */
+  mass?: number;
 }
+
+/** Distance between two robots in a line, metres. */
+export const SPACING = 0.95;
 
 export const DEFAULT_SCENARIO: Scenario = { command: config.sim.command, friction: 1 };
 
@@ -80,6 +93,8 @@ export interface SimAssets {
   modelXml: string;
   /** Contents of public/model/policy.onnx. */
   policy: Uint8Array;
+  /** Default 2. */
+  physics?: Physics;
 }
 
 type V3 = readonly [number, number, number];
@@ -89,13 +104,17 @@ type Q4 = readonly [number, number, number, number];
 export interface PushInput { kind: 'push'; body: string; force: V3; ticks: number }
 /** A wind gust: a trapezoid (30% ramp up, 40% hold, 30% ramp down) of horizontal force spread over the upper body. */
 export interface WindInput { kind: 'wind'; dir: readonly [number, number]; peak: number; ticks: number }
-/** A banana peel or an ice patch lying on the floor; `quat` is (w, x, y, z), a rotation about the vertical. */
-export interface PlaceInput { kind: 'place'; item: PlacedItem; x: number; y: number; quat: Q4 }
+/** Something lying on the floor (a peel, an ice patch, a bar, a jack) or dropped onto it (a crate); `quat` is (w, x, y, z), a rotation about the vertical. */
+export interface PlaceInput { kind: 'place'; item: PlacedItem | 'crate'; x: number; y: number; quat: Q4 }
 /** A robot vacuum that starts at (x, y) and drives along `heading` (a unit vector) at `speed` for `ticks` steps. */
 export interface VacuumInput { kind: 'vacuum'; x: number; y: number; heading: readonly [number, number]; speed: number; ticks: number }
 /** A thrown object: starting position, linear velocity and angular velocity. */
 export interface ThrowInput { kind: 'throw'; item: ThrownItem; pos: V3; vel: V3; spin: V3 }
-export type SimInput = PushInput | WindInput | PlaceInput | VacuumInput | ThrowInput;
+/** A bowling ball rolled along the floor from (x, y). */
+export interface BowlInput { kind: 'bowl'; x: number; y: number; heading: readonly [number, number]; speed: number }
+/** A steel ball on a cable, let go so that it passes over (x, y) at chest height, moving along `heading`. */
+export interface SwingInput { kind: 'swing'; x: number; y: number; heading: readonly [number, number] }
+export type SimInput = PushInput | WindInput | PlaceInput | VacuumInput | ThrowInput | BowlInput | SwingInput;
 
 export interface SimState {
   tick: number;
@@ -109,6 +128,30 @@ export interface SimState {
 interface ActivePush { body: number; force: V3; left: number }
 interface ActiveWind { dir: readonly [number, number]; peak: number; total: number; age: number }
 interface ActiveVacuum { body: number; vadr: number; vdes: readonly [number, number]; left: number }
+
+/** What the simulation knows about one robot. */
+interface Robot {
+  prefix: string;
+  pelvis: number;
+  gyroAdr: number;
+  /** Root of its free joint in qpos and qvel. */
+  q0: number;
+  v0: number;
+  qadr: Int32Array;
+  vadr: Int32Array;
+  act: Int32Array;
+  lastAction: Float32Array;
+  bodies: number[];
+  /** Left and right: the body and its contact geoms. */
+  feet: { body: number; geoms: number[] }[];
+  /** Physics 2: control steps since it lost its balance for good, or -1. */
+  down: number;
+  windBodies: { body: number; share: number }[];
+}
+/** Physics 2: a peel under a foot. It travels with the sole until it has gone far enough. */
+interface Peel { slot: number; robot: number; foot: number; left: number }
+/** Physics 2: a jack that has been stepped on. */
+interface Lift { slot: number; body: number; left: number }
 
 interface Slot { body: number; qadr: number; vadr: number }
 
@@ -128,29 +171,73 @@ export interface SimSnapshot {
   winds: ActiveWind[];
   vacuums: ActiveVacuum[];
   scenario: Scenario;
+  /** Physics 2. */
+  extra?: { actions: Float32Array[]; down: number[]; peels: Peel[]; lifts: Lift[]; spent: string[]; swing: number };
 }
+
+const BOWL_RADIUS = 0.108;
+/** The ball on the cable passes its lowest point at this height, metres, and starts 50 degrees back (constants, not trigonometry). */
+const SWING_Z = 0.85;
+const SWING_SIN = 0.766044443118978;
+const SWING_COS = 0.6427876096865394;
+const SWING_SIN_HALF = 0.42261826174069944;
+const SWING_COS_HALF = 0.9063077870366499;
+
+/** Physics 2: grip left to a foot on a peel and on ice (sliding friction). */
+const PEEL_GRIP = 0.03;
+const ICE_GRIP = 0.07;
+/** Half-sizes of the patches, metres, with a little room for the sole. */
+const PEEL_HALF = [0.2, 0.12] as const;
+const ICE_HALF = [0.37, 0.3] as const;
+/** Height of the ankle below which a foot counts as standing, metres. */
+const SOLE_Z = 0.075;
+/** Control steps a peel stays under the sole that stepped on it. */
+const PEEL_TICKS = 40;
+/** The piston of a jack: newtons, control steps. */
+const JACK_FORCE = 900;
+const JACK_TICKS = 6;
+/** Free-running speed of the motors, rad/s: they lose their torque on the way there, as real ones do. */
+const motorSpeed = (joint: string): number => (/knee|hip_roll/.test(joint) ? 20 : /hip|waist_yaw/.test(joint) ? 32 : /wrist_(pitch|yaw)/.test(joint) ? 22 : 37);
+/** Pose a falling robot folds into for a moment: knees and elbows bent, arms in front of it. Same order as JOINT_NAMES. */
+const BRACE_POS: readonly number[] = [
+  -0.7, 0.05, 0, 1.0, -0.4, 0, -0.7, -0.05, 0, 1.0, -0.4, 0, 0, 0, 0.25,
+  -0.9, 0.3, 0, 0.9, 0, 0, 0, -0.9, -0.3, 0, 0.9, 0, 0, 0,
+];
+/** Stiffness of that pose as a share of the motors' own, and the control steps in which it is given up. */
+const BRACE_GAIN = 0.35;
+const BRACE_TICKS = 45;
+/** Tilt from which physics 2 gives up balancing (cos 58 degrees); the fall itself is still called at 70. */
+const COS_LOST = 0.53;
 
 export class Sim {
   readonly model: MjModel;
   readonly data: MjData;
+  readonly physics: Physics;
   private readonly mj: MainModule;
   private readonly ort: typeof Ort;
   private readonly session: Ort.InferenceSession;
-  private readonly qadr = new Int32Array(N);
-  private readonly vadr = new Int32Array(N);
-  private readonly act = new Int32Array(N);
+  /** Every robot the model has; the first `active` of them play. */
+  private readonly robots: Robot[];
+  private active = 1;
   /** 0.25 * effort_limit / stiffness per joint, exactly as upstream computes it from the actuators. */
   readonly actionScale = new Float64Array(N);
-  private readonly pelvis: number;
-  private readonly gyroAdr: number;
   private readonly obs = new Float32Array(98);
-  private lastAction = new Float32Array(N);
-  /** Position-servo stiffness of each joint as the model has it, and whether the motors are currently off. */
+  /** Position-servo stiffness and torque limit of each joint as the model has them. */
   private readonly kp = new Float64Array(N);
+  private readonly torque = new Float64Array(N);
+  private readonly speed = Float64Array.from(JOINT_NAMES, motorSpeed);
+  /** Physics 1: whether the motors are currently off. */
   private limpOn = false;
+  /** Physics 2: stiffness each robot's motors have now, as a share of `kp`. */
+  private gains: number[] = [];
   private pushes: ActivePush[] = [];
   private winds: ActiveWind[] = [];
   private vacuums: ActiveVacuum[] = [];
+  private peels: Peel[] = [];
+  private lifts: Lift[] = [];
+  /** Peels and jacks that have done their work, as "kind:slot". */
+  private spent = new Set<string>();
+  private swingOn = 0;
   private tickCount = 0;
   private seedValue = 0;
   private readonly free = new Map<FreeItem, Slot[]>();
@@ -159,48 +246,84 @@ export class Sim {
   private scenario: Scenario = DEFAULT_SCENARIO;
   /** Floor and foot geoms whose sliding friction the scenario scales, with the model's own value. */
   private readonly frictionGeoms: { geom: number; base: number }[] = [];
-  private readonly windBodies: { body: number; share: number }[];
+  private readonly swingTop: number = -1;
+  /** qpos of the first robot in its starting pose. */
+  private readonly startPose: Float64Array;
+  /** Mass and inertia of the robots as the model has them (physics 2 scales them). */
+  private readonly baseMass: { body: number; mass: number; inertia: number[] }[] = [];
+  private massScale = 1;
 
   private constructor(a: SimAssets, session: Ort.InferenceSession) {
+    this.physics = a.physics ?? 2;
     this.mj = a.mujoco;
     this.ort = a.ort;
     this.session = session;
-    this.model = a.mujoco.MjModel.from_xml_string(a.modelXml);
+    this.model = a.mujoco.MjModel.from_xml_string(this.physics === 1 ? a.modelXml : buildWorld(a.modelXml));
     this.data = new a.mujoco.MjData(this.model);
     const m = this.model;
+    const key = /<key name="init_state" qpos="([^"]*)"/.exec(a.modelXml);
+    this.startPose = Float64Array.from((key?.[1] ?? '').split(' ').slice(0, 7 + N), Number);
     // Joints and actuators are looked up by name, never by a fixed offset.
     const actForJoint = new Map<number, number>();
     for (let i = 0; i < m.nu; i++) actForJoint.set(m.actuator_trnid[2 * i]!, i);
-    JOINT_NAMES.forEach((name, j) => {
-      const id = m.jnt(name).id;
-      this.qadr[j] = m.jnt_qposadr[id]!;
-      this.vadr[j] = m.jnt_dofadr[id]!;
-      const act = actForJoint.get(id);
-      if (act === undefined) throw new Error(`No actuator for ${name}`);
-      this.act[j] = act;
+    this.robots = ROBOT_PREFIX.slice(0, this.physics === 1 ? 1 : undefined).map((prefix) => this.findRobot(prefix, actForJoint));
+    const first = this.robots[0]!;
+    for (let j = 0; j < N; j++) {
+      const act = first.act[j]!;
       this.kp[j] = m.actuator_gainprm[10 * act]!;
-      this.actionScale[j] = (0.25 * m.actuator_forcerange[2 * act + 1]!) / this.kp[j]!;
-    });
-    this.pelvis = m.body('robot/pelvis').id;
-    this.gyroAdr = m.sensor_adr[m.sensor('robot/imu_ang_vel').id]!;
-    for (const kind of FREE_ITEMS) {
+      this.torque[j] = m.actuator_forcerange[2 * act + 1]!;
+      this.actionScale[j] = (0.25 * this.torque[j]!) / this.kp[j]!;
+    }
+    for (const kind of this.physics === 1 ? FREE_1 : FREE_ITEMS) {
       const slots: Slot[] = [];
-      for (let k = 0; k < SLOTS; k++) {
+      for (let k = 0; k < this.poolOf(kind); k++) {
         const jid = m.jnt(`item_${kind}_${k}_free`).id;
         slots.push({ body: m.body(`item_${kind}_${k}`).id, qadr: m.jnt_qposadr[jid]!, vadr: m.jnt_dofadr[jid]! });
       }
       this.free.set(kind, slots);
     }
-    for (const kind of PLACED_ITEMS) {
-      this.mocapSlots.set(kind, Array.from({ length: SLOTS }, (_, k) => m.body_mocapid[m.body(`item_${kind}_${k}`).id]!));
+    for (const kind of this.physics === 1 ? PLACED_1 : PLACED_ITEMS) {
+      this.mocapSlots.set(kind, Array.from({ length: this.poolOf(kind) }, (_, k) => m.body_mocapid[m.body(`item_${kind}_${k}`).id]!));
     }
-    const floorGeoms = ['terrain'];
-    for (const side of ['left', 'right']) for (let k = 1; k <= 7; k++) floorGeoms.push(`robot/${side}_foot${k}_collision`);
-    for (const name of floorGeoms) {
-      const geom = m.geom(name).id;
-      this.frictionGeoms.push({ geom, base: m.geom_friction[3 * geom]! });
+    const floorGeoms = [m.geom('terrain').id, ...this.robots.flatMap((r) => r.feet.flatMap((f) => f.geoms))];
+    for (const geom of floorGeoms) this.frictionGeoms.push({ geom, base: m.geom_friction[3 * geom]! });
+    if (this.physics === 2) {
+      this.swingTop = m.body_mocapid[m.body('swing_top').id]!;
+      for (const r of this.robots) for (const b of r.bodies) this.baseMass.push({ body: b, mass: m.body_mass[b]!, inertia: [0, 1, 2].map((k) => m.body_inertia[3 * b + k]!) });
     }
-    this.windBodies = WIND_BODIES.map(([n, share]) => ({ body: m.body(n).id, share }));
+    this.gains = this.robots.map(() => 1);
+  }
+
+  private poolOf(kind: string): number {
+    return this.physics === 1 ? SLOTS : POOL[kind]!;
+  }
+
+  private findRobot(prefix: string, actForJoint: Map<number, number>): Robot {
+    const m = this.model;
+    const r: Robot = {
+      prefix, pelvis: m.body(`${prefix}pelvis`).id, gyroAdr: m.sensor_adr[m.sensor(`${prefix}imu_ang_vel`).id]!, q0: 0, v0: 0,
+      qadr: new Int32Array(N), vadr: new Int32Array(N), act: new Int32Array(N), lastAction: new Float32Array(N),
+      bodies: [], feet: [], down: -1, windBodies: WIND_BODIES.map(([n, share]) => ({ body: m.body(n.replace('robot/', prefix)).id, share })),
+    };
+    const root = m.jnt(`${prefix}floating_base_joint`).id;
+    r.q0 = m.jnt_qposadr[root]!;
+    r.v0 = m.jnt_dofadr[root]!;
+    JOINT_NAMES.forEach((name, j) => {
+      const id = m.jnt(name.replace('robot/', prefix)).id;
+      r.qadr[j] = m.jnt_qposadr[id]!;
+      r.vadr[j] = m.jnt_dofadr[id]!;
+      const act = actForJoint.get(id);
+      if (act === undefined) throw new Error(`No actuator for ${name}`);
+      r.act[j] = act;
+    });
+    for (let b = 0; b < m.nbody; b++) if (m.body(b).name.startsWith(prefix)) r.bodies.push(b);
+    for (const side of ['left', 'right']) {
+      r.feet.push({
+        body: m.body(`${prefix}${side}_ankle_roll_link`).id,
+        geoms: [1, 2, 3, 4, 5, 6, 7].map((k) => m.geom(`${prefix}${side}_foot${k}_collision`).id),
+      });
+    }
+    return r;
   }
 
   static async create(a: SimAssets): Promise<Sim> {
@@ -220,9 +343,45 @@ export class Sim {
     return this.scenario;
   }
 
+  /** Robots in this round. */
+  get robotCount(): number {
+    return this.active;
+  }
+
+  /** One robot of the round: its name prefix, pelvis body, and how upright it is (1 = upright). */
+  robot(i: number): { prefix: string; pelvis: number; uprightness: number; fallen: boolean } {
+    const r = this.robots[i]!;
+    const up = this.data.xmat[r.pelvis * 9 + 8]!;
+    return { prefix: r.prefix, pelvis: r.pelvis, uprightness: up, fallen: up < COS_FALL || r.down >= 0 };
+  }
+
+  /** Mean joint speed of the robots that still balance, rad/s (what the motors sound like). */
+  jointSpeed(): number {
+    const v = this.data.qvel;
+    let sum = 0;
+    for (const r of this.robots.slice(0, this.active)) if (r.down < 0) for (let j = 0; j < N; j++) sum += Math.abs(v[r.vadr[j]!]!);
+    return sum / N;
+  }
+
+  /** The gust that blows now, or null. */
+  get wind(): { dir: readonly [number, number]; age: number; total: number } | null {
+    return this.winds[0] ?? null;
+  }
+
   private setScenario(s: Scenario): void {
-    this.scenario = { command: [s.command[0], s.command[1], s.command[2]], friction: s.friction };
+    this.scenario = { ...s, command: [s.command[0], s.command[1], s.command[2]] };
     for (const g of this.frictionGeoms) this.model.geom_friction[3 * g.geom] = g.base * s.friction;
+    this.active = this.physics === 1 ? 1 : Math.max(1, Math.min(this.robots.length, Math.round(s.robots ?? 1)));
+    const k = s.mass ?? 1;
+    if (this.physics === 2 && k !== this.massScale) {
+      const m = this.model;
+      for (const b of this.baseMass) {
+        m.body_mass[b.body] = b.mass * k;
+        for (let i = 0; i < 3; i++) m.body_inertia[3 * b.body + i] = b.inertia[i]! * k;
+      }
+      this.mj.mj_setConst(m, this.data); // derived masses; it also resets the state, which `reset` does next anyway
+      this.massScale = k;
+    }
   }
 
   /**
@@ -234,20 +393,42 @@ export class Sim {
     const { mj, model, data } = this;
     this.seedValue = seed >>> 0;
     this.setScenario(opts.scenario ?? DEFAULT_SCENARIO);
-    this.setLimp(false);
-    mj.mj_resetDataKeyframe(model, data, 0);
     const rng = new Rng(this.seedValue);
-    const qpos = data.qpos;
     const noise = opts.jointNoise ?? config.sim.resetJointNoise;
-    for (let j = 0; j < N; j++) qpos[this.qadr[j]!] += rng.range(-noise, noise);
+    if (this.physics === 1) {
+      this.setLimp(false);
+      mj.mj_resetDataKeyframe(model, data, 0);
+    } else {
+      mj.mj_resetData(model, data);
+      data.eq_active[0] = 0;
+      const gap = this.scenario.spacing ?? SPACING;
+      const qpos = data.qpos;
+      this.robots.forEach((r, i) => {
+        const on = i < this.active;
+        qpos.set(this.startPose, r.q0);
+        if (on) qpos[r.q0] = i === 0 ? 0 : -gap * i;
+        else qpos.set([ROBOT_PARK[i]!, 0, 50], r.q0);
+        for (const b of r.bodies) model.body_gravcomp[b] = on ? 0 : 1;
+        this.setGain(i, 1);
+      });
+    }
+    const qpos = data.qpos;
     const ctrl = data.ctrl;
-    for (let j = 0; j < N; j++) ctrl[this.act[j]!] = DEFAULT_POS[j]!;
+    this.robots.forEach((r, i) => {
+      if (i < this.active) for (let j = 0; j < N; j++) qpos[r.qadr[j]!] += rng.range(-noise, noise);
+      for (let j = 0; j < N; j++) ctrl[r.act[j]!] = DEFAULT_POS[j]!;
+      r.lastAction.fill(0);
+      r.down = -1;
+    });
     for (const slots of this.free.values()) for (const s of slots) model.body_gravcomp[s.body] = 1;
     mj.mj_forward(model, data);
-    this.lastAction.fill(0);
     this.pushes = [];
     this.winds = [];
     this.vacuums = [];
+    this.peels = [];
+    this.lifts = [];
+    this.spent.clear();
+    this.swingOn = 0;
     this.nextSlot = {};
     this.tickCount = 0;
   }
@@ -256,20 +437,20 @@ export class Sim {
   loadState(qpos: ArrayLike<number>, qvel: ArrayLike<number>, lastAction: ArrayLike<number>, tick: number): void {
     this.data.qpos.set(qpos);
     this.data.qvel.set(qvel);
-    this.lastAction.set(lastAction);
+    this.robots[0]!.lastAction.set(lastAction);
     this.tickCount = tick;
     this.mj.mj_forward(this.model, this.data);
   }
 
   /** Test hook: the observation and the policy's action for the current state, without stepping. */
   async probe(): Promise<{ obs: Float32Array; action: Float32Array }> {
-    const obs = this.observe().slice();
+    const obs = this.observe(this.robots[0]!, 0).slice();
     const out = await this.session.run({ obs: new this.ort.Tensor('float32', obs.slice(), [1, 98]) });
     return { obs, action: (out['actions']!.data as Float32Array).slice() };
   }
 
   private takeSlot(kind: string): number {
-    const k = (this.nextSlot[kind] ?? 0) % SLOTS;
+    const k = (this.nextSlot[kind] ?? 0) % this.poolOf(kind);
     this.nextSlot[kind] = k + 1;
     return k;
   }
@@ -284,7 +465,14 @@ export class Sim {
         this.winds.push({ dir: input.dir, peak: input.peak, total: input.ticks, age: 0 });
         break;
       case 'place': {
-        const id = this.mocapSlots.get(input.item)![this.takeSlot(input.item)]!;
+        if (input.item === 'crate') {
+          this.launch(this.free.get('crate')![this.takeSlot('crate')]!, [input.x, input.y, 0.55], input.quat, [0, 0, 0], [0, 0, 0]);
+          break;
+        }
+        const slot = this.takeSlot(input.item);
+        const id = this.mocapSlots.get(input.item)![slot]!;
+        this.spent.delete(`${input.item}:${slot}`);
+        this.peels = this.peels.filter((p) => input.item !== 'banana' || p.slot !== slot);
         data.mocap_pos.set([input.x, input.y, 0], 3 * id);
         data.mocap_quat.set(input.quat, 4 * id);
         break;
@@ -302,6 +490,25 @@ export class Sim {
         this.launch(slot, input.pos, [1, 0, 0, 0], input.vel, input.spin);
         break;
       }
+      case 'bowl': {
+        const slot = this.free.get('bowl')![this.takeSlot('bowl')]!;
+        const [hx, hy] = input.heading;
+        const w = input.speed / BOWL_RADIUS; // rolling from the start
+        this.launch(slot, [input.x, input.y, BOWL_RADIUS], [1, 0, 0, 0], [hx * input.speed, hy * input.speed, 0], [-hy * w, hx * w, 0]);
+        break;
+      }
+      case 'swing': {
+        const slot = this.free.get('swing')![0]!;
+        const [hx, hy] = input.heading;
+        const top = SWING_Z + SWING.length;
+        // half of the starting angle about the axis (hy, -hx, 0): the cable leans back, against the heading
+        this.launch(slot, [input.x - hx * SWING_SIN * SWING.length, input.y - hy * SWING_SIN * SWING.length, top - SWING_COS * SWING.length],
+          [SWING_COS_HALF, -hy * SWING_SIN_HALF, hx * SWING_SIN_HALF, 0], [0, 0, 0], [0, 0, 0]);
+        data.mocap_pos.set([input.x, input.y, top], 3 * this.swingTop);
+        data.eq_active[0] = 1;
+        this.swingOn = 1;
+        break;
+      }
     }
   }
 
@@ -315,63 +522,153 @@ export class Sim {
     data.qvel.set(spin, slot.vadr + 3);
   }
 
-  private observe(): Float32Array {
+  private observe(robot: Robot, index: number): Float32Array {
     const { data, obs } = this;
     const sens = data.sensordata;
     const xmat = data.xmat;
     const qpos = data.qpos;
     const qvel = data.qvel;
     let o = 0;
-    for (let i = 0; i < 3; i++) obs[o++] = sens[this.gyroAdr + i]!;
+    for (let i = 0; i < 3; i++) obs[o++] = sens[robot.gyroAdr + i]!;
     // projected gravity = R^T * (0, 0, -1): minus the third row of R (xmat is row-major)
-    const r = this.pelvis * 9;
+    const r = robot.pelvis * 9;
     obs[o++] = -xmat[r + 6]!;
     obs[o++] = -xmat[r + 7]!;
     obs[o++] = -xmat[r + 8]!;
     const cmd = this.scenario.command;
     for (let i = 0; i < 3; i++) obs[o++] = cmd[i]!;
     const standing = Math.sqrt(cmd[0] * cmd[0] + cmd[1] * cmd[1] + cmd[2] * cmd[2]) < 0.1;
-    const ph = PHASE_TABLE[this.tickCount % STEPS_PER_PERIOD]!;
+    const ph = PHASE_TABLE[(this.tickCount + 11 * index) % STEPS_PER_PERIOD]!; // robots in a line do not walk in step
     obs[o++] = standing ? 0 : ph[0];
     obs[o++] = standing ? 0 : ph[1];
-    for (let j = 0; j < N; j++) obs[o++] = qpos[this.qadr[j]!]! - DEFAULT_POS[j]!;
-    for (let j = 0; j < N; j++) obs[o++] = qvel[this.vadr[j]!]!;
-    for (let j = 0; j < N; j++) obs[o++] = this.lastAction[j]!;
+    for (let j = 0; j < N; j++) obs[o++] = qpos[robot.qadr[j]!]! - DEFAULT_POS[j]!;
+    for (let j = 0; j < N; j++) obs[o++] = qvel[robot.vadr[j]!]!;
+    for (let j = 0; j < N; j++) obs[o++] = robot.lastAction[j]!;
     return obs;
+  }
+
+  private async act(robot: Robot, index: number): Promise<void> {
+    const input = new this.ort.Tensor('float32', this.observe(robot, index).slice(), [1, 98]);
+    const out = await this.session.run({ obs: input });
+    const action = out['actions']!.data as Float32Array;
+    const ctrl = this.data.ctrl;
+    for (let j = 0; j < N; j++) ctrl[robot.act[j]!] = DEFAULT_POS[j]! + this.actionScale[j]! * action[j]!;
+    robot.lastAction.set(action);
   }
 
   /** One control step: observe, run the policy, set targets, take 4 physics steps (50 Hz). */
   async step(): Promise<void> {
+    if (this.physics === 1) await this.control1();
+    else {
+      await this.control2();
+      this.ground();
+    }
+    this.physicsStep();
+    this.tickCount++;
+  }
+
+  private async control1(): Promise<void> {
     // Fall protection, as on the real robot: once the pelvis has tilted past the fall angle the motors lose their
     // position stiffness and only damp (the policy has never seen a robot on the floor and would thrash its limbs).
     // The fall itself is already decided by then, so score and result are unaffected. Recomputed from the live state
     // every step, so snapshots and replays need to carry nothing extra.
-    const limp = this.data.xmat[this.pelvis * 9 + 8]! < COS_FALL;
+    const robot = this.robots[0]!;
+    const limp = this.data.xmat[robot.pelvis * 9 + 8]! < COS_FALL;
     this.setLimp(limp);
-    if (limp) {
-      this.lastAction.fill(0);
-    } else {
-      const input = new this.ort.Tensor('float32', this.observe().slice(), [1, 98]);
-      const out = await this.session.run({ obs: input });
-      const action = out['actions']!.data as Float32Array;
-      const ctrl = this.data.ctrl;
-      for (let j = 0; j < N; j++) ctrl[this.act[j]!] = DEFAULT_POS[j]! + this.actionScale[j]! * action[j]!;
-      this.lastAction.set(action);
-    }
-    this.physics();
-    this.tickCount++;
+    if (limp) robot.lastAction.fill(0);
+    else await this.act(robot, 0);
   }
 
-  /** Motors on (position servo) or off (damping only: zero stiffness, the model's own velocity term stays). */
+  /**
+   * Physics 2: a robot that has lost its balance stays lost. It folds up for a moment, with a fraction of its strength that
+   * fades within a second, and then its motors only damp. (In physics 1 they came back whenever it happened to point up.)
+   */
+  private async control2(): Promise<void> {
+    for (let i = 0; i < this.active; i++) {
+      const r = this.robots[i]!;
+      if (r.down < 0 && this.data.xmat[r.pelvis * 9 + 8]! < COS_LOST) {
+        r.down = 0;
+        r.lastAction.fill(0);
+        const ctrl = this.data.ctrl;
+        for (let j = 0; j < N; j++) ctrl[r.act[j]!] = BRACE_POS[j]!;
+      }
+      if (r.down < 0) await this.act(r, i);
+      else {
+        this.setGain(i, BRACE_GAIN * Math.max(0, 1 - r.down / BRACE_TICKS));
+        r.down++;
+      }
+    }
+  }
+
+  /** Physics 2: how much grip each foot has where it stands, peels that travel with a sole, and jacks. */
+  private ground(): void {
+    const { model, data } = this;
+    const friction = model.geom_friction;
+    const xpos = data.xpos;
+    const mpos = data.mocap_pos;
+    const mquat = data.mocap_quat;
+    const inside = (id: number, x: number, y: number, hx: number, hy: number): boolean => {
+      const dx = x - mpos[3 * id]!;
+      const dy = y - mpos[3 * id + 1]!;
+      const w = mquat[4 * id]!;
+      const z = mquat[4 * id + 3]!;
+      const c = w * w - z * z;
+      const s = 2 * w * z;
+      return mpos[3 * id + 2]! < 1 && Math.abs(c * dx + s * dy) < hx && Math.abs(c * dy - s * dx) < hy;
+    };
+    const base = this.frictionGeoms[1]!.base * this.scenario.friction;
+    const bananas = this.mocapSlots.get('banana')!;
+    const ices = this.mocapSlots.get('ice')!;
+    const jacks = this.mocapSlots.get('jack')!;
+    for (let i = 0; i < this.active; i++) {
+      this.robots[i]!.feet.forEach((f, side) => {
+        const x = xpos[3 * f.body]! + 0.04; // the middle of the sole is a little ahead of the ankle
+        const y = xpos[3 * f.body + 1]!;
+        const standing = xpos[3 * f.body + 2]! < SOLE_Z;
+        let grip = base;
+        const peel = this.peels.find((p) => p.robot === i && p.foot === side);
+        if (peel) {
+          grip = PEEL_GRIP;
+          const id = bananas[peel.slot]!;
+          if (standing) mpos.set([x, y], 3 * id);
+          if (--peel.left <= 0) this.peels = this.peels.filter((p) => p !== peel);
+        } else if (standing) {
+          bananas.forEach((id, slot) => {
+            if (this.spent.has(`banana:${slot}`) || !inside(id, x, y, ...PEEL_HALF)) return;
+            this.spent.add(`banana:${slot}`);
+            this.peels.push({ slot, robot: i, foot: side, left: PEEL_TICKS });
+            grip = PEEL_GRIP;
+          });
+          if (ices.some((id) => inside(id, x, y, ...ICE_HALF))) grip = Math.min(grip, ICE_GRIP);
+          jacks.forEach((id, slot) => {
+            if (this.spent.has(`jack:${slot}`) || !inside(id, x, y, 0.2, 0.2)) return;
+            this.spent.add(`jack:${slot}`);
+            this.lifts.push({ slot, body: f.body, left: JACK_TICKS });
+          });
+        }
+        for (const g of f.geoms) friction[3 * g] = grip;
+      });
+    }
+  }
+
+  /** Physics 1: motors on (position servo) or off (damping only: zero stiffness, the model's own velocity term stays). */
   private setLimp(on: boolean): void {
     if (on === this.limpOn) return;
-    const m = this.model;
-    for (let j = 0; j < N; j++) {
-      const a = this.act[j]!;
-      m.actuator_gainprm[10 * a] = on ? 0 : this.kp[j]!;
-      m.actuator_biasprm[10 * a + 1] = on ? 0 : -this.kp[j]!;
-    }
     this.limpOn = on;
+    this.gains[0] = -1;
+    this.setGain(0, on ? 0 : 1);
+  }
+
+  private setGain(robot: number, k: number): void {
+    if (this.gains[robot] === k) return;
+    this.gains[robot] = k;
+    const m = this.model;
+    const act = this.robots[robot]!.act;
+    for (let j = 0; j < N; j++) {
+      const a = act[j]!;
+      m.actuator_gainprm[10 * a] = k === 0 ? 0 : this.kp[j]! * k;
+      m.actuator_biasprm[10 * a + 1] = k === 0 ? 0 : -this.kp[j]! * k;
+    }
   }
 
   /** Wind force factor at a tick of the gust, 0..1: a trapezoid with linear ramps (no trigonometry). */
@@ -383,9 +680,10 @@ export class Sim {
     return Math.max(0, (total - age - 0.5) / (total - down));
   }
 
-  private physics(): void {
+  private physicsStep(): void {
     const { mj, model, data } = this;
     const f = data.xfrc_applied;
+    const range = this.physics === 2 ? model.actuator_forcerange : null;
     for (let s = 0; s < config.sim.decimation; s++) {
       f.fill(0);
       for (const p of this.pushes) {
@@ -394,12 +692,15 @@ export class Sim {
         f[b + 1] += p.force[1];
         f[b + 2] += p.force[2];
       }
+      for (const l of this.lifts) f[l.body * 6 + 2] += JACK_FORCE;
       for (const w of this.winds) {
         const k = w.peak * Sim.windShape(w.age, w.total);
-        for (const t of this.windBodies) {
-          const b = t.body * 6;
-          f[b] += w.dir[0] * k * t.share;
-          f[b + 1] += w.dir[1] * k * t.share;
+        for (let i = 0; i < this.active; i++) {
+          for (const t of this.robots[i]!.windBodies) {
+            const b = t.body * 6;
+            f[b] += w.dir[0] * k * t.share;
+            f[b + 1] += w.dir[1] * k * t.share;
+          }
         }
       }
       for (const v of this.vacuums) {
@@ -412,6 +713,20 @@ export class Sim {
         f[v.body * 6] += ax * k;
         f[v.body * 6 + 1] += ay * k;
       }
+      if (range) {
+        // a motor has its full torque up to half of its free speed and none at that speed; it can always brake
+        const qvel = data.qvel;
+        for (let i = 0; i < this.active; i++) {
+          const r = this.robots[i]!;
+          for (let j = 0; j < N; j++) {
+            const x = qvel[r.vadr[j]!]! / this.speed[j]!;
+            const T = this.torque[j]!;
+            const left = T * Math.max(0, Math.min(1, 2 - 2 * Math.abs(x)));
+            range[2 * r.act[j]!] = x < 0 ? -left : -T;
+            range[2 * r.act[j]! + 1] = x > 0 ? left : T;
+          }
+        }
+      }
       mj.mj_step(model, data);
     }
     f.fill(0);
@@ -420,20 +735,34 @@ export class Sim {
     mj.mj_forward(model, data);
     for (const p of this.pushes) p.left--;
     this.pushes = this.pushes.filter((p) => p.left > 0);
+    for (const l of this.lifts) l.left--;
+    this.lifts = this.lifts.filter((l) => l.left > 0);
     for (const w of this.winds) w.age++;
     this.winds = this.winds.filter((w) => w.age < w.total);
     for (const v of this.vacuums) v.left--;
     this.vacuums = this.vacuums.filter((v) => v.left > 0);
   }
 
+  /** `fallen`: every robot of the round is down. `uprightness`: of the least steady one that is not. */
   getState(): SimState {
-    const up = this.data.xmat[this.pelvis * 9 + 8]!;
+    let up = 1;
+    let fallen = true;
+    if (this.active === 1) fallen = (up = this.data.xmat[this.robots[0]!.pelvis * 9 + 8]!) < COS_FALL;
+    else {
+      for (let i = 0; i < this.active; i++) {
+        const r = this.robot(i);
+        const down = r.uprightness < COS_FALL || (r.fallen && this.robots[i]!.down > 25);
+        if (down) continue;
+        fallen = false;
+        up = Math.min(up, r.uprightness);
+      }
+    }
     return {
       tick: this.tickCount,
       qpos: Float64Array.from(this.data.qpos),
       qvel: Float64Array.from(this.data.qvel),
       uprightness: up,
-      fallen: up < COS_FALL,
+      fallen,
     };
   }
 
@@ -451,18 +780,23 @@ export class Sim {
       ctrl: Float64Array.from(data.ctrl),
       mocapPos: Float64Array.from(data.mocap_pos),
       mocapQuat: Float64Array.from(data.mocap_quat),
-      lastAction: this.lastAction.slice(),
+      lastAction: this.robots[0]!.lastAction.slice(),
       gravcomp,
       nextSlot: { ...this.nextSlot },
       pushes: this.pushes.map((p) => ({ ...p })),
       winds: this.winds.map((w) => ({ ...w })),
       vacuums: this.vacuums.map((v) => ({ ...v })),
-      scenario: { command: [...this.scenario.command], friction: this.scenario.friction },
+      scenario: { ...this.scenario, command: [...this.scenario.command] },
+      extra: {
+        actions: this.robots.map((r) => r.lastAction.slice()), down: this.robots.map((r) => r.down), peels: this.peels.map((p) => ({ ...p })),
+        lifts: this.lifts.map((l) => ({ ...l })), spent: [...this.spent], swing: this.swingOn,
+      },
     };
   }
 
   restore(s: SimSnapshot): void {
     const { data, model } = this;
+    this.setScenario(s.scenario);
     data.qpos.set(s.qpos);
     data.qvel.set(s.qvel);
     data.qacc_warmstart.set(s.warm);
@@ -470,14 +804,26 @@ export class Sim {
     data.mocap_pos.set(s.mocapPos);
     data.mocap_quat.set(s.mocapQuat);
     data.time = s.time;
-    this.lastAction.set(s.lastAction);
+    this.robots[0]!.lastAction.set(s.lastAction);
     let i = 0;
-    for (const slots of this.free.values()) for (const sl of slots) model.body_gravcomp[sl.body] = s.gravcomp[i++]!;
+    for (const slots of this.free.values()) for (const slot of slots) model.body_gravcomp[slot.body] = s.gravcomp[i++]!;
     this.nextSlot = { ...s.nextSlot };
     this.pushes = s.pushes.map((p) => ({ ...p }));
     this.winds = s.winds.map((w) => ({ ...w }));
     this.vacuums = s.vacuums.map((v) => ({ ...v }));
-    this.setScenario(s.scenario);
+    if (this.physics === 2 && s.extra) {
+      const x = s.extra;
+      this.robots.forEach((r, k) => {
+        r.lastAction.set(x.actions[k]!);
+        r.down = x.down[k]!;
+        this.setGain(k, r.down <= 0 ? 1 : BRACE_GAIN * Math.max(0, 1 - (r.down - 1) / BRACE_TICKS));
+      });
+      this.peels = x.peels.map((p) => ({ ...p }));
+      this.lifts = x.lifts.map((l) => ({ ...l }));
+      this.spent = new Set(x.spent);
+      this.swingOn = x.swing;
+      data.eq_active[0] = x.swing;
+    }
     this.tickCount = s.tick;
     this.mj.mj_forward(model, data);
   }
@@ -496,7 +842,8 @@ export class Sim {
     f64(this.data.qvel);
     f64(this.data.mocap_pos);
     f64([...this.scenario.command, this.scenario.friction]);
-    feed(new Uint8Array(this.lastAction.slice().buffer));
+    if (this.physics === 2) f64([this.active, this.scenario.mass ?? 1, this.scenario.spacing ?? SPACING]);
+    for (const r of this.robots.slice(0, this.active)) feed(new Uint8Array(r.lastAction.slice().buffer));
     feed(new Uint8Array(new Uint32Array([this.tickCount]).buffer));
     return h.toString(16).padStart(8, '0');
   }
@@ -532,7 +879,7 @@ export class Sim {
 
   /** Index of the pelvis body (the robot's root). */
   get pelvisBody(): number {
-    return this.pelvis;
+    return this.robots[0]!.pelvis;
   }
 
   get bodyCount(): number {
