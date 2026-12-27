@@ -38,6 +38,9 @@ export interface AimOptions {
   canAct: () => boolean;
   /** Called with a finished intervention. */
   onIntervention: (i: NewIntervention) => void;
+  /** What an item costs in this round, N·s, and the most a push may still have (Shift); the config's numbers without it. */
+  price?: (item: Exclude<ItemId, 'push'>) => number;
+  left?: () => number;
 }
 
 interface Press {
@@ -88,8 +91,6 @@ const el = <K extends keyof SVGElementTagNameMap>(tag: K, cls: string): SVGEleme
   return e;
 };
 const len = (v: Pt) => Math.sqrt(v.x * v.x + v.y * v.y);
-/** The value at the end of the line: what this intervention will cost. */
-const costLabel = (item: ItemId) => `${config.items[item as Exclude<ItemId, 'push'>].cost} N·s`;
 const { black: BLACK, white: WHITE } = config.colors;
 const TEXT_STYLE = `font-weight:500;font-size:20px;letter-spacing:-0.02em;font-variant-numeric:tabular-nums;font-family:inherit;fill:${WHITE};stroke:${BLACK};stroke-width:5px;paint-order:stroke;stroke-linejoin:round;text-anchor:middle;pointer-events:none`;
 
@@ -129,11 +130,7 @@ export class Aim {
       'left_hip_roll_link', 'right_hip_roll_link', 'left_shoulder_pitch_link', 'right_shoulder_pitch_link',
       'left_elbow_link', 'right_elbow_link', 'left_wrist_yaw_link', 'right_wrist_yaw_link',
     ]) {
-      try {
-        this.ids.set(n, sim.model.body(`robot/${n}`).id);
-      } catch {
-        /* body not in this model */
-      }
+      for (const prefix of sim.physics === 1 ? ROBOT_PREFIX.slice(0, 1) : ROBOT_PREFIX) this.ids.set(prefix + n, sim.model.body(prefix + n).id);
     }
     this.proj = {
       worldToScreen: (x, y, z) => viewer.worldScreen(x, y, z),
@@ -241,36 +238,57 @@ export class Aim {
 
   // ---- the robot in the world and on screen ---------------------------------------------------
 
+  /** `name` with the robot's prefix, or without it for the first robot that still stands. */
   private pos(name: string): V3 | null {
-    const id = this.ids.get(name);
+    const id = this.ids.get(name.includes('/') ? name : this.first() + name);
     if (id === undefined) return null;
     const x = this.sim.data.xpos;
     return [x[3 * id]!, x[3 * id + 1]!, x[3 * id + 2]!];
   }
 
+  /** Prefix of the robot the keyboard and the wind act on: the first one that has not fallen. */
+  private first(): string {
+    for (let i = 0; i < this.sim.robotCount; i++) if (!this.sim.robot(i).fallen) return this.sim.robot(i).prefix;
+    return this.sim.robot(0).prefix;
+  }
+
+  private costOf(item: Exclude<ItemId, 'push'>): number {
+    return this.opts.price?.(item) ?? config.items[item].cost;
+  }
+  /** The value at the end of the line: what this intervention will cost. */
+  private costLabel(item: ItemId): string {
+    return `${Number(this.costOf(item as Exclude<ItemId, 'push'>).toFixed(1))} N·s`;
+  }
+
   /** Top of the head, from where the torso link points up (so it follows a robot that has started to fall). */
-  private headTop(): V3 | null {
-    const t = this.pos('torso_link');
-    const id = this.ids.get('torso_link');
+  private headTop(prefix: string): V3 | null {
+    const t = this.pos(`${prefix}torso_link`);
+    const id = this.ids.get(`${prefix}torso_link`);
     if (!t || id === undefined) return null;
     const m = this.sim.data.xmat;
     return [t[0] + m[9 * id + 2]! * HEAD_ABOVE_TORSO, t[1] + m[9 * id + 5]! * HEAD_ABOVE_TORSO, t[2] + m[9 * id + 8]! * HEAD_ABOVE_TORSO];
   }
 
   /** Walking velocity of the robot, m/s (the pelvis's free joint). Used to lead a throw. */
-  private velocity(): [number, number] {
+  private velocity(body: string): [number, number] {
+    let at = 0;
+    for (let i = 0; i < this.sim.robotCount; i++) if (body.startsWith(this.sim.robot(i).prefix)) at = this.sim.robot(i).velocity;
     const q = this.sim.data.qvel;
-    const vx = q[0]!;
-    const vy = q[1]!;
+    const vx = q[at]!;
+    const vy = q[at + 1]!;
     const n = len({ x: vx, y: vy });
     const k = n > MAX_LEAD_SPEED ? MAX_LEAD_SPEED / n : 1;
     return [vx * k, vy * k];
   }
 
-  /** The robot's outline as screen segments, each with the body a press on it hits. */
+  /** The outline of every robot as screen segments, each with the body a press on it hits. */
   private bones(): Bone[] {
-    const P = (n: string) => this.pos(n);
-    const head = this.headTop();
+    return Array.from({ length: this.sim.robotCount }, (_, i) => this.bonesOf(this.sim.robot(i).prefix)).flat();
+  }
+
+  private bonesOf(prefix: string): Bone[] {
+    const P = (n: string) => this.pos(prefix + n);
+    const head = this.headTop(prefix);
     const defs: [V3 | null, V3 | null, string, string][] = [
       [P('pelvis'), P('torso_link'), 'pelvis', 'torso_link'],
       [P('torso_link'), head, 'torso_link', 'torso_link'],
@@ -286,7 +304,7 @@ export class Aim {
     const out: Bone[] = [];
     for (const [wa, wb, ba, bb] of defs) {
       if (!wa || !wb) continue;
-      out.push({ a: this.screenOf(wa), b: this.screenOf(wb), bodyA: `robot/${ba}`, bodyB: `robot/${bb}`, wa, wb });
+      out.push({ a: this.screenOf(wa), b: this.screenOf(wb), bodyA: prefix + ba, bodyB: prefix + bb, wa, wb });
     }
     return out;
   }
@@ -326,9 +344,9 @@ export class Aim {
       const floor = this.floorPoint(at, FLOOR_AIM_HEIGHT);
       if (hit && hit.at && hit.d <= snap) {
         // a point on the robot, kept relative to the body so it follows the walk
-        const base = this.pos(hit.body.replace('robot/', ''));
+        const base = this.pos(hit.body);
         const b = base ?? hit.at;
-        press.target = { follow: hit.body.replace('robot/', ''), offset: [hit.at[0] - b[0], hit.at[1] - b[1], Math.max(0.1, hit.at[2]) - b[2]], floor: floor ?? hit.at };
+        press.target = { follow: hit.body, offset: [hit.at[0] - b[0], hit.at[1] - b[1], Math.max(0.1, hit.at[2]) - b[2]], floor: floor ?? hit.at };
       } else if (floor) press.target = { follow: null, offset: [0, 0, 0], floor };
     } else if (gesture === 'drag-floor') {
       const f = this.floorPoint(at, 0);
@@ -414,7 +432,7 @@ export class Aim {
   private anchor(p: Press): V3 | null {
     switch (p.gesture) {
       case 'drag-body':
-        return this.pos(p.body.replace('robot/', ''));
+        return this.pos(p.body);
       case 'drag-direction':
         return this.pos('torso_link');
       case 'drag-floor':
@@ -436,7 +454,7 @@ export class Aim {
     if (p.gesture === 'tap-floor') {
       const g = this.viewer.screenToGround(at.x, at.y, 0);
       if (!g) return { iv: null, marker: at, note: 'Tap the floor', noteAt: at };
-      return { iv: placeOf(p.item as PlacedId, g.x, g.y, 0), marker: at, label: costLabel(p.item) };
+      return { iv: placeOf(p.item as PlacedId, g.x, g.y, 0), marker: at, label: this.costLabel(p.item) };
     }
     const v: Pt = { x: at.x - p.x, y: at.y - p.y };
     const px = len(v);
@@ -446,15 +464,15 @@ export class Aim {
     const A = this.anchor(p);
     if (!A) return { iv: null, note: 'Press on the floor', noteAt: at };
     // a throw leads a walking robot, so it lands where the robot will be
-    const lead = p.gesture === 'drag-aim' && p.target?.follow ? this.velocity() : ([0, 0] as [number, number]);
+    const lead = p.gesture === 'drag-aim' && p.target?.follow ? this.velocity(p.target.follow) : ([0, 0] as [number, number]);
     const T = p.gesture === 'drag-aim' ? throwTime(p.item as ThrownId) : 0;
     const A2: V3 = [A[0] + lead[0] * T, A[1] + lead[1] * T, A[2]];
     const tail = this.screenOf(p.gesture === 'drag-aim' ? A2 : A);
     const capped = px > full ? { x: (v.x / px) * full, y: (v.y / px) * full } : v;
-    const arrow = { a: tail, v: capped, k, p: scaleOf(p.item === 'push' ? this.pushImpulse(k) : config.items[p.item].cost), dim: short };
+    const arrow = { a: tail, v: capped, k, p: scaleOf(p.item === 'push' ? this.pushImpulse(k) : this.costOf(p.item)), dim: short };
     const base: Frame = { iv: null, arrow, ring: p.gesture === 'drag-floor' || p.gesture === 'drag-aim' ? tail : undefined };
     if (p.gesture === 'drag-body') base.label = short ? undefined : `${this.pushImpulse(k).toFixed(1)} N·s${k >= 1 ? ' max' : ''}`;
-    else base.label = short ? undefined : costLabel(p.item);
+    else base.label = short ? undefined : this.costLabel(p.item);
     if (short) return { ...base, note: 'Drag farther', noteAt: { x: tail.x, y: tail.y - 34 } };
     const dir = worldDirAt(this.proj, p.gesture === 'drag-aim' ? A2 : A, v);
     if (!dir) return { ...base, note: 'Drag somewhere else', noteAt: { x: tail.x, y: tail.y - 34 } };
@@ -490,7 +508,7 @@ export class Aim {
     const full = this.fullPx;
     const arrowAt = (w: V3, dir: readonly [number, number], k: number): Frame['arrow'] => {
       const s = screenDirAt(this.proj, w, dir);
-      return s ? { a: this.screenOf(w), v: { x: s.x * full * Math.max(0.25, k), y: s.y * full * Math.max(0.25, k) }, k, p: scaleOf(iv.kind === 'push' ? this.pushImpulse(k) : config.items[kb.item as Exclude<ItemId, 'push'>].cost), dim: false } : undefined;
+      return s ? { a: this.screenOf(w), v: { x: s.x * full * Math.max(0.25, k), y: s.y * full * Math.max(0.25, k) }, k, p: scaleOf(iv.kind === 'push' ? this.pushImpulse(k) : this.costOf(kb.item as Exclude<ItemId, 'push'>)), dim: false } : undefined;
     };
     switch (iv.kind) {
       case 'push': {
@@ -499,20 +517,20 @@ export class Aim {
         return { iv, arrow: arrowAt(w, [iv.force[0] / F, iv.force[1] / F], kb.level), label: `${this.pushImpulse(kb.level).toFixed(1)} N·s${kb.level >= 1 ? ' max' : ''}` };
       }
       case 'wind':
-        return { iv, arrow: arrowAt(torso, iv.dir, 0.7), label: costLabel('wind') };
+        return { iv, arrow: arrowAt(torso, iv.dir, 0.7), label: this.costLabel('wind') };
       case 'place':
-        return { iv, marker: this.screenOf([iv.x, iv.y, 0]), label: costLabel(iv.item) };
+        return { iv, marker: this.screenOf([iv.x, iv.y, 0]), label: this.costLabel(iv.item) };
       case 'vacuum':
       case 'bowl':
       case 'swing': {
         const w: V3 = [iv.x, iv.y, 0];
-        return { iv, ring: this.screenOf(w), arrow: arrowAt(w, iv.heading, 0.7), label: costLabel(iv.kind) };
+        return { iv, ring: this.screenOf(w), arrow: arrowAt(w, iv.heading, 0.7), label: this.costLabel(iv.kind) };
       }
       case 'throw': {
         const path = throwPath(iv).map((w) => this.screenOf(w));
         const end = throwPath(iv).at(-1)!;
         const h = Math.sqrt(iv.vel[0] ** 2 + iv.vel[1] ** 2);
-        return { iv, path, ring: this.screenOf(end), arrow: arrowAt(end, [iv.vel[0] / h, iv.vel[1] / h], 0.5), label: costLabel(iv.item) };
+        return { iv, path, ring: this.screenOf(end), arrow: arrowAt(end, [iv.vel[0] / h, iv.vel[1] / h], 0.5), label: this.costLabel(iv.item) };
       }
     }
   }

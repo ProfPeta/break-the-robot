@@ -1,5 +1,5 @@
 import loadMujoco from 'mujoco';
-import { Sim } from './sim/sim';
+import { Sim, type Physics } from './sim/sim';
 
 /**
  * Production builds ship the two big WASM binaries (MuJoCo 4.8 MB, ONNX Runtime 14.8 MB) as gzip
@@ -49,7 +49,7 @@ async function loadMujocoModule() {
 export type LoadStage = 'physics' | 'policy' | 'model';
 
 /** Loads MuJoCo WASM, ONNX Runtime Web (CPU, one thread) and the model files, then creates a Sim. */
-export async function loadSim(onStage?: (done: LoadStage) => void): Promise<Sim> {
+export async function loadSim(onStage?: (done: LoadStage) => void, physics: Physics = 2): Promise<Sim> {
   const base = import.meta.env.BASE_URL;
   const done = <T>(p: Promise<T>, stage: LoadStage) => p.then((v) => (onStage?.(stage), v));
   // Start every download at once; the big ones are the critical path.
@@ -65,5 +65,5 @@ export async function loadSim(onStage?: (done: LoadStage) => void): Promise<Sim>
   }
   const policyDone = done(policyP, 'policy'); // the runtime and the policy file are both here
   const [mujoco, modelXml, policy] = await Promise.all([mujocoP, modelP, policyDone]);
-  return Sim.create({ mujoco, ort, modelXml, policy: new Uint8Array(policy) });
+  return Sim.create({ mujoco, ort, physics, modelXml, policy: new Uint8Array(policy) });
 }

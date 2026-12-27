@@ -1,7 +1,7 @@
 /** Bots for the level validation: scenario-aware random uses, a random player and a look-ahead (greedy) player. */
 import { config } from '../src/config';
 import { levelById, rulesOf, type Level } from '../src/game/levels';
-import { pushOf, windOf, placeOf, vacuumOf, throwOf, type ItemId, type ThrownId } from '../src/game/items';
+import { bowlOf, swingOf, SWING_TIME, pushOf, windOf, placeOf, vacuumOf, throwOf, type ItemId, type ThrownId } from '../src/game/items';
 import { Round, costOf, itemOf, type NewIntervention } from '../src/game/round';
 import { Rng } from '../src/sim/rng';
 import type { Sim, SimInput } from '../src/sim/sim';
@@ -10,12 +10,14 @@ import { PUSH_BODIES, trial } from './balance-lib';
 const TAU = 6.283185307179586;
 const dirOf = (a: number): [number, number] => [Math.cos(a), Math.sin(a)];
 
-export interface Pose { x: number; y: number; z: number; yaw: number; /** unit vector the robot travels along (its heading if it stands) */ tx: number; ty: number }
+export interface Pose { x: number; y: number; z: number; yaw: number; /** unit vector the robot travels along (its heading if it stands) */ tx: number; ty: number; /** which robot (body name prefix) and how fast it is meant to walk */ prefix: string; speed: number }
 
 /** Pelvis position, heading and travel direction of the robot in the sim's current state. */
-export function poseOf(sim: Sim): Pose {
+export function poseOf(sim: Sim, rng?: Rng): Pose {
   const p = sim.bodyPoses(new Float64Array(7 * sim.bodyCount));
-  const i = 7 * sim.pelvisBody;
+  const up = Array.from({ length: sim.robotCount }, (_, k) => sim.robot(k)).filter((r) => !r.fallen);
+  const who = up.length ? up[rng ? Math.floor(rng.next() * up.length) : 0]! : sim.robot(0);
+  const i = 7 * who.pelvis;
   const [w, qx, qy, qz] = [p[i + 3]!, p[i + 4]!, p[i + 5]!, p[i + 6]!];
   const yaw = Math.atan2(2 * (w * qz + qx * qy), 1 - 2 * (qy * qy + qz * qz));
   const [cx, cy] = sim.currentScenario.command;
@@ -23,21 +25,35 @@ export function poseOf(sim: Sim): Pose {
   const [lx, ly] = speed < 0.1 ? [1, 0] : [cx / speed, cy / speed];
   const tx = Math.cos(yaw) * lx - Math.sin(yaw) * ly;
   const ty = Math.sin(yaw) * lx + Math.cos(yaw) * ly;
-  return { x: p[i]!, y: p[i + 1]!, z: p[i + 2]!, yaw, tx, ty };
+  return { x: p[i]!, y: p[i + 1]!, z: p[i + 2]!, yaw, tx, ty, prefix: who.prefix, speed };
 }
 
 /** A random but sensible use of an item against the robot as it is now (relative to where it is heading). */
 export function randomUseFor(item: ItemId, r: Pose, rng: Rng): NewIntervention {
   switch (item) {
     case 'push':
-      return pushOf(PUSH_BODIES[Math.floor(rng.next() * PUSH_BODIES.length)]!, dirOf(rng.range(0, TAU)), rng.range(0.15, 1));
+      return pushOf(PUSH_BODIES[Math.floor(rng.next() * PUSH_BODIES.length)]!.replace('robot/', r.prefix), dirOf(rng.range(0, TAU)), rng.range(0.15, 1));
     case 'wind':
       return windOf(dirOf(rng.range(0, TAU)));
+    case 'crate':
+    case 'bar':
+    case 'jack':
     case 'banana':
     case 'ice': {
       const ahead = rng.range(0.25, 1.4);
       const side = rng.range(-0.25, 0.25);
-      return placeOf(item, r.x + r.tx * ahead - r.ty * side, r.y + r.ty * ahead + r.tx * side, rng.range(0, 3.14));
+      return placeOf(item, r.x + r.tx * ahead - r.ty * side, r.y + r.ty * ahead + r.tx * side, item === 'bar' ? r.yaw : rng.range(0, 3.14));
+    }
+    case 'swing': {
+      const lead = r.speed * SWING_TIME + rng.range(-0.2, 0.2);
+      return swingOf(r.x + r.tx * lead, r.y + r.ty * lead, dirOf(rng.range(0, TAU)));
+    }
+    case 'bowl': {
+      const a = rng.range(0, TAU);
+      const d = rng.range(1.2, 2.2);
+      const lead = (r.speed * d) / config.items.bowl.speed + rng.range(-0.1, 0.15);
+      const hx = Math.cos(a), hy = Math.sin(a);
+      return bowlOf(r.x + r.tx * lead - hx * d, r.y + r.ty * lead - hy * d, [hx, hy]);
     }
     case 'vacuum': {
       const a = rng.range(0, TAU);
@@ -79,7 +95,7 @@ export interface BotOptions {
 export async function playLevel(sim: Sim, level: Level, policy: Policy, rng: Rng, seed: number = level.seed, opts: BotOptions = {}): Promise<Play> {
   const M = opts.M ?? Math.max(4, Math.ceil(64 / level.items.length)); // about 64 trials per decision whatever the item set
   const K = opts.K ?? 5;
-  const look = opts.look ?? 150;
+  const look = opts.look ?? ((level.robots ?? 1) > 1 ? 230 : 150);
   const round = new Round(sim);
   const rules = rulesOf(level);
   const items = [...level.items];
@@ -98,7 +114,7 @@ export async function playLevel(sim: Sim, level: Level, policy: Policy, rng: Rng
       times.shift();
       let iv: NewIntervention;
       if (plan) iv = plan.iv;
-      else if (policy === 'random') iv = randomUseFor(items[Math.floor(rng.next() * items.length)]!, poseOf(sim), rng);
+      else if (policy === 'random') iv = randomUseFor(items[Math.floor(rng.next() * items.length)]!, poseOf(sim, rng), rng);
       else iv = await greedyChoice(sim, items, rng, M, look);
       if (round.schedule(iv)) used.push(itemOf(iv as SimInput));
     } else if (times.length && !round.canAct) times.length = 0;
@@ -107,7 +123,7 @@ export async function playLevel(sim: Sim, level: Level, policy: Policy, rng: Rng
   return { fell: round.status === 'fell', score: round.impulse, used: round.used, items: used, seconds: round.seconds, fellAt: round.fallTick };
 }
 
-const valueOf = (o: { fell: boolean; minUp: number }, iv: NewIntervention) => (o.fell ? 1000 : 100 * (1 - o.minUp)) - costOf(iv as SimInput);
+const valueOf = (o: { fell: boolean; minUp: number; down: number }, iv: NewIntervention) => (o.fell ? 1000 : 100 * (1 - o.minUp) + 400 * o.down) - costOf(iv as SimInput);
 
 /** At the current state: try M random uses of every allowed item, return the cheapest one that topples the robot, else the most destabilising. */
 async function greedyChoice(sim: Sim, items: ItemId[], rng: Rng, M: number, look: number): Promise<NewIntervention> {
@@ -116,7 +132,7 @@ async function greedyChoice(sim: Sim, items: ItemId[], rng: Rng, M: number, look
   for (const item of items) {
     for (let k = 0; k < M; k++) {
       sim.restore(snap);
-      const iv = randomUseFor(item, poseOf(sim), rng);
+      const iv = randomUseFor(item, poseOf(sim, rng), rng);
       const o = await trial(sim, snap, iv, look);
       const value = valueOf(o, iv);
       if (!best || value > best.value) best = { iv, value };
@@ -137,7 +153,7 @@ async function scout(sim: Sim, level: Level, seed: number, rng: Rng, items: Item
     for (const item of items) {
       for (let k = 0; k < M; k++) {
         sim.restore(snap);
-        const iv = randomUseFor(item, poseOf(sim), rng);
+        const iv = randomUseFor(item, poseOf(sim, rng), rng);
         const o = await trial(sim, snap, iv, look);
         const value = valueOf(o, iv);
         if (!best || value > best.value) best = { tick: t, iv, value };

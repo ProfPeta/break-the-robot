@@ -485,20 +485,42 @@ export class Viewer {
     this.target.set(x, this.followY ? y : 0, 0.8);
   }
 
+  /** Paint a line across the floor at `x` metres, or take it away. */
+  setLine(x: number | null): void {
+    if (x !== null && !this.lineMesh) {
+      this.lineMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.09, 7), new THREE.MeshBasicMaterial({ color: config.colors.white, transparent: true, opacity: 0.85, depthWrite: false }));
+      this.lineMesh.position.z = 0.0016;
+      this.lineMesh.renderOrder = 1;
+      this.scene.add(this.lineMesh);
+    }
+    if (this.lineMesh) {
+      this.lineMesh.visible = x !== null;
+      this.lineMesh.position.x = x ?? 0;
+    }
+  }
+  private lineMesh: THREE.Mesh | null = null;
+
   /** How many robots the camera keeps in view. */
   setGroup(n: number): void {
     this.group = Math.max(1, Math.min(this.pelvises.length, n));
   }
 
-  /** The middle of the robots of the round, in poses of `Sim.bodyPoses` layout. */
+  /** The middle of the robots of the round, in poses of `Sim.bodyPoses` layout: of those that still stand, while any does. */
   private middle(poses: ArrayLike<number>): [number, number] {
+    let n = 0;
     let x = 0;
     let y = 0;
-    for (let i = 0; i < this.group; i++) {
-      x += poses[7 * this.pelvises[i]!]!;
-      y += poses[7 * this.pelvises[i]! + 1]!;
+    for (const least of [0.45, -Infinity]) {
+      for (let i = 0; i < this.group; i++) {
+        const at = 7 * this.pelvises[i]!;
+        if (poses[at + 2]! < least) continue;
+        x += poses[at]!;
+        y += poses[at + 1]!;
+        n++;
+      }
+      if (n) break;
     }
-    return [x / this.group, y / this.group];
+    return [x / n, y / n];
   }
 
   /** Release the GL context and the canvas (an offscreen viewer is not needed any more). */

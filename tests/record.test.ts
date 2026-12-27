@@ -17,10 +17,10 @@ describe('round records and replay (headless, Node)', () => {
     rounds = await generateRounds(sim, 50, 4242);
   });
 
-  it('the 50 live rounds cover wins, losses, 0-3 inputs and all nine kinds', () => {
+  it('the 50 live rounds cover wins, losses, 0-3 inputs and all fourteen kinds', () => {
     const kinds = new Set<string>();
     for (const r of rounds) for (const i of r.record.inputs) kinds.add(i.kind === 'place' || i.kind === 'throw' ? i.item : i.kind);
-    expect([...kinds].sort()).toEqual(['ball', 'banana', 'cake', 'fish', 'ice', 'pan', 'push', 'vacuum', 'wind']);
+    expect([...kinds].sort()).toEqual(['ball', 'banana', 'bar', 'bowl', 'cake', 'crate', 'fish', 'ice', 'jack', 'pan', 'push', 'swing', 'vacuum', 'wind']);
     expect(new Set(rounds.map((r) => r.record.inputs.length))).toEqual(new Set([0, 1, 2, 3]));
     const fell = rounds.filter((r) => r.record.result === 'fell').length;
     console.log(`live rounds: ${fell} fell, ${rounds.length - fell} survived`);
@@ -28,8 +28,8 @@ describe('round records and replay (headless, Node)', () => {
     expect(rounds.length - fell).toBeGreaterThan(5);
   });
 
-  it('the 50 live rounds cover free play and all 12 levels', () => {
-    expect(new Set(rounds.map((r) => r.record.level))).toEqual(new Set(Array.from({ length: 13 }, (_, i) => i)));
+  it('the 50 live rounds cover free play and all 24 levels', () => {
+    expect(new Set(rounds.map((r) => r.record.level))).toEqual(new Set(Array.from({ length: 25 }, (_, i) => i)));
     for (const r of rounds) if (r.record.level > 0) expect(r.record.inputs.length).toBeLessThanOrEqual(levelById(r.record.level)!.maxActions);
   });
 

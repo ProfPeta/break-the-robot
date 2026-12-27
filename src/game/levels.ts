@@ -1,5 +1,5 @@
 /**
- * Levels: 12 fixed trials in 4 chapters, plus level 0 (free play / sandbox). No DOM, no storage.
+ * Levels: 24 fixed trials in 8 chapters, plus level 0 (free play / sandbox). No DOM, no storage.
  *
  * A level is data: the robot's start seed, the walking command and floor friction (a sim `Scenario`), the items the
  * player may use, how many actions (1..3) and how many seconds he gets, the two par scores that give stars, and the
@@ -7,7 +7,7 @@
  * level, so everybody plays the same robot and a score is comparable ("beat 31.2 N·s on level 7").
  *
  * API FOR THE UI
- *   LEVELS, CHAPTERS, FREE_PLAY            the data (LEVELS is ordered by id 1..12; FREE_PLAY is level 0)
+ *   LEVELS, CHAPTERS, FREE_PLAY            the data (LEVELS is ordered by id 1..24; FREE_PLAY is level 0)
  *   levelById(id)                          Level | null (0 gives FREE_PLAY; unknown or non-integer ids give null)
  *   scenarioOf(level), rulesOf(level)      the sim Scenario and the Round rules of a level
  *   round.startLevel(level)                start a level on a Round (fixed seed, scenario, item set, limits)
@@ -35,9 +35,9 @@ export interface LevelUnlock {
 }
 
 export interface Level {
-  /** 1..12; 0 is free play. */
+  /** 1..24; 0 is free play. */
   id: number;
-  /** 1..4 */
+  /** 1..8 */
   chapter: number;
   title: string;
   /** One deadpan line, no exclamation marks. */
@@ -79,6 +79,7 @@ export interface Chapter {
 export const ALL_ITEMS: readonly ItemId[] = ['push', 'wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'];
 /** The tools of the later levels. */
 export const HEAVY: readonly ItemId[] = ['bowl', 'crate', 'bar', 'jack', 'swing'];
+const EVERY: readonly ItemId[] = [...ALL_ITEMS, ...HEAVY];
 const NO_PUSH: readonly ItemId[] = ['wind', 'banana', 'ice', 'vacuum', 'ball', 'cake', 'fish', 'pan'];
 const NO_CHEAP: readonly ItemId[] = ['wind', 'banana', 'ice', 'ball', 'cake', 'fish'];
 const THROWN: readonly ItemId[] = ['ball', 'cake', 'fish', 'pan'];
@@ -106,9 +107,13 @@ export const CHAPTERS: readonly Chapter[] = [
   { id: 2, title: 'Ground', brief: 'We changed the ground.', minStars: 4, levels: [4, 5, 6] },
   { id: 3, title: 'Balance', brief: 'It moves differently.', minStars: 10, levels: [7, 8, 9] },
   { id: 4, title: 'One try', brief: 'Think first.', minStars: 17, levels: [10, 11, 12] },
+  { id: 5, title: 'Tools', brief: 'Heavier things.', minStars: 22, levels: [13, 14, 15] },
+  { id: 6, title: 'In a row', brief: 'More than one.', minStars: 28, levels: [16, 17, 18] },
+  { id: 7, title: 'Built better', brief: 'They improved it.', minStars: 35, levels: [19, 20, 21] },
+  { id: 8, title: 'Everything', brief: 'All of it at once.', minStars: 42, levels: [22, 23, 24] },
 ];
 
-/** The 12 levels, in play order. `par` values come from scripts/balance-levels.ts (see LEVELS.md). */
+/** The 24 levels, in play order. The first twelve are those of version 0.2.0: old links depend on everything in them but the texts and par. `par` values come from scripts/balance-levels.ts (see LEVELS.md). */
 export const LEVELS: readonly Level[] = [
   {
     id: 1, chapter: 1, title: 'First steps',
@@ -181,6 +186,78 @@ export const LEVELS: readonly Level[] = [
     brief: 'One try, ten seconds.',
     seed: 112, command: [0.6, 0, 0], friction: 1, items: NO_CHEAP, maxActions: 1, seconds: 10,
     par: { two: 20.0, three: 16.0 }, unlock: gate(11),
+  },
+  {
+    id: 13, chapter: 5, title: 'One pin',
+    brief: 'Bowling ball only.',
+    seed: 113, command: [0.6, 0, 0], friction: 1, items: ['bowl'], maxActions: 3, seconds: 20,
+    par: { two: 40.0, three: 20.0 }, unlock: gate(12, 22),
+  },
+  {
+    id: 14, chapter: 5, title: 'Watch your step',
+    brief: 'Put something in its way.',
+    seed: 114, command: [0.6, 0, 0], friction: 1, items: ['crate', 'bar', 'jack'], maxActions: 2, seconds: 20,
+    par: { two: 22.0, three: 18.0 }, unlock: gate(13),
+  },
+  {
+    id: 15, chapter: 5, title: 'Pendulum',
+    brief: 'One weight, one try.',
+    seed: 115, command: [0.6, 0, 0], friction: 1, items: ['swing'], maxActions: 1, seconds: 20,
+    par: { two: 45.0, three: 40.0 }, unlock: gate(14),
+  },
+  {
+    id: 16, chapter: 6, title: 'Two of them',
+    brief: 'Both have to fall.',
+    seed: 116, command: [0.6, 0, 0], friction: 1, robots: 2, items: EVERY, maxActions: 3, seconds: 20,
+    par: { two: 44.0, three: 22.0 }, unlock: gate(15, 28),
+  },
+  {
+    id: 17, chapter: 6, title: 'Follow the leader',
+    brief: 'Two robots, one try.',
+    seed: 117, command: [0.6, 0, 0], friction: 1, robots: 2, items: EVERY, maxActions: 1, seconds: 20,
+    par: { two: 26.0, three: 20.0 }, unlock: gate(16),
+  },
+  {
+    id: 18, chapter: 6, title: 'Procession',
+    brief: 'Three robots, three tries.',
+    seed: 118, command: [0.6, 0, 0], friction: 1, robots: 3, items: EVERY, maxActions: 3, seconds: 20,
+    par: { two: 48.0, three: 24.0 }, unlock: gate(17),
+  },
+  {
+    id: 19, chapter: 7, title: 'Heavy model',
+    brief: 'It weighs half as much again.',
+    seed: 119, command: [0.6, 0, 0], friction: 1, mass: 1.5, items: EVERY, maxActions: 2, seconds: 20,
+    par: { two: 36.0, three: 18.0 }, unlock: gate(18, 35),
+  },
+  {
+    id: 20, chapter: 7, title: 'Rubber soles',
+    brief: 'More grip, more speed.',
+    seed: 120, command: [0.9, 0, 0], friction: 1.6, items: ['push', 'wind', 'ball', 'cake', 'fish', 'pan', 'bowl'], maxActions: 2, seconds: 20,
+    par: { two: 40.0, three: 30.0 }, unlock: gate(19),
+  },
+  {
+    id: 21, chapter: 7, title: 'Crab',
+    brief: 'Heavy, and it walks sideways.',
+    seed: 121, command: [0, 0.4, 0], friction: 1, mass: 1.4, items: EVERY, maxActions: 1, seconds: 15,
+    par: { two: 40.0, three: 20.0 }, unlock: gate(20),
+  },
+  {
+    id: 22, chapter: 8, title: 'Two in a hurry',
+    brief: 'Two fast ones, ten seconds.',
+    seed: 122, command: [0.9, 0, 0], friction: 1, robots: 2, items: EVERY, maxActions: 2, seconds: 10,
+    par: { two: 40.0, three: 24.0 }, unlock: gate(21, 42),
+  },
+  {
+    id: 23, chapter: 8, title: 'Hands clean',
+    brief: 'Three robots. Nothing on the floor.',
+    seed: 123, command: [0.6, 0, 0], friction: 1, robots: 3, items: ['push', 'wind', 'ball', 'cake', 'fish', 'pan', 'bowl', 'vacuum', 'swing'], maxActions: 3, seconds: 20,
+    par: { two: 60.0, three: 36.0 }, unlock: gate(22),
+  },
+  {
+    id: 24, chapter: 8, title: 'End of the line',
+    brief: 'Three heavy robots, one try.',
+    seed: 124, command: [0.6, 0, 0], friction: 1, robots: 3, mass: 1.3, items: EVERY, maxActions: 1, seconds: 15,
+    par: { two: 26.0, three: 22.0 }, unlock: gate(23),
   },
 ];
 

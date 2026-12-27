@@ -5,10 +5,13 @@ import { ITEM_GESTURE, ITEM_LABEL, ITEM_ORDER, type ItemId } from './game/items'
 import { Round, costOf, type Intervention } from './game/round';
 import { resultLine, type ItemKind, type RoundSummary, type Side } from './game/protocol';
 import { Rng } from './sim/rng';
-import { challengeFromHash, challengeToHash } from './game/challenge';
+import { challengeFromHash, challengeToHash, physicsOf } from './game/challenge';
+import {
+  dailySeed, newShift, offerDue, offers, readShiftBest, roundSeed, settle, shiftFromHash, shiftRules, shiftToHash, takeChange, waveOf, writeShiftBest, type ShiftState,
+} from './game/shift';
 import { recordOf, replay } from './game/record';
-import { FREE_PLAY, LEVELS, levelById, levelFromHash, starsFor, type Level } from './game/levels';
-import { createProgressStore, type ResultSummary } from './game/progress';
+import { FREE_PLAY, LEVELS, levelById, levelFromHash, levelToHash, starsFor, type Level } from './game/levels';
+import { createProgressStore, defaultStorage, type ResultSummary } from './game/progress';
 import { lockReason, renderLevelSelect } from './ui/levelSelect';
 import type { Sim } from './sim/sim';
 import { audio, unlockAudio } from './audio/context';
@@ -43,7 +46,7 @@ const HINT: Record<(typeof ITEM_GESTURE)[ItemId], string> = {
   'drag-body': 'Drag from the robot to push it',
   'drag-direction': 'Drag anywhere to blow',
   'tap-floor': 'Tap the floor in front of it',
-  'drag-floor': 'Drag along the floor',
+  'drag-floor': 'Drag along the floor towards it',
   'drag-aim': 'Drag from the robot to throw it',
 };
 
@@ -154,13 +157,20 @@ function directionOf(i: Intervention): Side | undefined {
   return undefined;
 }
 
+/** The keys that choose the items, in the order of the bar. */
+const ITEM_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', '[', ']'];
+/** Time runs slower while the player aims, and for a moment when the robot goes down. The simulation itself does not change. */
+const SLOW = { aim: 0.35, fall: 0.4, fallTicks: 28 };
+
 const costText = (id: ItemId) => (id === 'push' ? 'by force' : `${config.items[id].cost} N·s`);
 
 async function main() {
   const params = new URLSearchParams(location.search);
   const fixedSeed = params.has('seed') ? Number(params.get('seed')) >>> 0 : null;
   const speed = Math.max(0.1, Math.min(20, Number(params.get('speed') ?? 1)));
-  const sim = await loadSim(loadingProgress());
+  // a link from version 0.2.0 is played with the physics it was made with
+  const parsed = challengeFromHash(location.hash);
+  const sim = await loadSim(loadingProgress(), parsed?.ok ? (physicsOf(parsed.value.v) ?? 2) : 2);
   const round = new Round(sim);
   const viewer = new Viewer($('app'), sim);
   viewer.renderer.domElement.setAttribute('role', 'img');
@@ -189,11 +199,13 @@ async function main() {
     el.hidden = false;
   }
   const store = createProgressStore();
+  /** The shift being played, or null; and the number of robots a friend asks to beat. */
+  let shift: ShiftState | null = null;
+  let shiftTarget = 0;
   /** The level being played (0 = free play). */
   let current: Level = FREE_PLAY;
   // Challenge from the URL: the level (with its rules), the seed, and the challenger's score to beat (found by replaying their inputs).
   let challenge: { level: Level; seed: number; target: number | null; peak: number } | null = null;
-  const parsed = challengeFromHash(location.hash);
   if (parsed && !parsed.ok) {
     banner('notice', null, `This challenge link cannot be used. ${parsed.reason}`);
   } else if (parsed?.ok) {
@@ -232,9 +244,7 @@ async function main() {
   const contacts = createContactState();
   let soundedInputs = 0;
   /** How fast the robot's joints move on average, 0..1: what its motors sound like. */
-  const motorLevel = () => {
-    return Math.min(1, sim.jointSpeed() / 2.5);
-  };
+  const motorLevel = () => Math.min(1, sim.jointSpeed() / 2.5);
   const music = createMusic();
   applyPrefs(music);
   // Audio starts inside a user gesture (pointerdown/up, touchend, click or a key: each browser counts a different one),
@@ -316,13 +326,13 @@ async function main() {
     b.setAttribute('aria-pressed', 'false');
     // the accessible name is the visible words (WCAG 2.5.3); the full item name and the key are the description
     const full = ITEM_LABEL[id].toLowerCase() === SHORT[id].toLowerCase() ? '' : `${ITEM_LABEL[id]}. `;
-    const desc = Object.assign(document.createElement('span'), { id: `item-desc-${id}`, textContent: `${full}Key ${i + 1}.` });
+    const desc = Object.assign(document.createElement('span'), { id: `item-desc-${id}`, textContent: `${full}Key ${ITEM_KEYS[i]}.` });
     descs.appendChild(desc);
     b.setAttribute('aria-describedby', desc.id);
     const key = document.createElement('span');
     key.className = 'key';
     key.setAttribute('aria-hidden', 'true');
-    key.textContent = String(i + 1);
+    key.textContent = ITEM_KEYS[i]!;
     const name = document.createElement('span');
     name.className = 'name';
     name.textContent = SHORT[id];
@@ -349,14 +359,19 @@ async function main() {
       if (b.disabled === can) b.disabled = !can;
     }
   };
-  /** Items a level does not allow stay on the bar but are struck out (the layout and the keys do not move). */
+  /** Only what the round allows is on the bar. The keys stay the same everywhere. */
   const markAllowed = () => {
+    let shown = 0;
     for (const [id, b] of buttons) {
       const ok = round.allows(id);
       b.classList.toggle('n', !ok);
-      if (ok) b.removeAttribute('data-tip');
-      else b.dataset.tip = 'Not in this level';
+      shown += Number(ok);
+      const price = shift ? (round.rules.price?.[id] ?? 1) : 1;
+      b.querySelector('.cost')!.textContent = id === 'push' ? 'by force' : `${tenth(config.items[id].cost * price)} N·s`;
     }
+    bar.style.setProperty('--all', String(shown));
+    bar.style.setProperty('--cols', String(shown <= 5 ? shown : shown <= 10 ? 5 : 7));
+    bar.classList.toggle('many', shown > 10);
     if (!round.allows(item)) selectItem(ITEM_ORDER.find((id) => round.allows(id)) ?? 'push');
   };
   /** Tell the viewer which parts of the screen the UI covers, so the robot and the floor ahead stay in the free part. */
@@ -379,7 +394,8 @@ async function main() {
       else ins.right = innerWidth - r.left + 8;
     } else {
       if (phone) ins.top = topBox.bottom + 6;
-      if (!dock.hidden) ins.bottom = dock.offsetHeight;
+      if (!$('pick').hidden) ins.bottom = $('pick').offsetHeight;
+      else if (!dock.hidden) ins.bottom = dock.offsetHeight;
     }
     viewer.setInsets(ins);
   };
@@ -393,6 +409,13 @@ async function main() {
 
   const pips = $('pips');
   const renderPips = () => {
+    if (shift) {
+      const { passes } = shift;
+      const all = Math.max(3, passes);
+      pips.setAttribute('aria-label', `${passes} more may pass`);
+      pips.replaceChildren(...Array.from({ length: all }, (_, i) => Object.assign(document.createElement('i'), { className: i >= passes ? 'used' : '' })));
+      return;
+    }
     pips.setAttribute('aria-label', `${round.remaining} of ${round.maxActions} interventions left`);
     pips.replaceChildren(
       ...Array.from({ length: round.maxActions }, (_, i) => {
@@ -405,6 +428,17 @@ async function main() {
 
   /** The level in two lines, shown until the first intervention. */
   const setupHud = () => {
+    $('hud-line').hidden = !shift;
+    if (shift) {
+      document.body.dataset.mode = 'shift';
+      $('hud-kind').textContent = `${shift.stopped} stopped`;
+      $('trial').textContent = '';
+      $('hud-text').textContent = waveOf(shift.seed, shift.round).label;
+      $('hud-goal').textContent = '';
+      $('hud-unit').textContent = 'N·s left';
+      return;
+    }
+    $('hud-unit').textContent = 'N·s';
     const lv = current;
     const on = lv.id !== 0;
     document.body.dataset.mode = on ? 'level' : 'free';
@@ -426,9 +460,11 @@ async function main() {
   const start = (lv: Level = current) => {
     current = lv;
     trial++;
-    if (lv.id === 0) round.start(challenge?.seed ?? fixedSeed ?? randomSeed());
+    if (shift) round.start(roundSeed(shift), shiftRules(shift));
+    else if (lv.id === 0) round.start(challenge?.seed ?? fixedSeed ?? randomSeed());
     else round.startLevel(lv);
-    writeLast(lv.id);
+    if (!shift) writeLast(lv.id);
+    viewer.setLine(shift ? shift.line : null);
     viewer.reset(sim);
     history = [];
     forces = [NO_FORCE];
@@ -444,6 +480,9 @@ async function main() {
     viewer.setForce(NO_FORCE);
     shownResult = false;
     $('result').hidden = true;
+    $('pick').hidden = true;
+    $('toast').hidden = true;
+    document.body.classList.remove('is-pick');
     $('dock').hidden = false;
     $('hint').hidden = started;
     setupHud();
@@ -464,7 +503,116 @@ async function main() {
     onIntervention: (p) => {
       if (round.schedule(p)) acted();
     },
+    price: (id) => tenth(round.priceOf(id)),
   });
+
+  // ---- Shift: one robot after another, see src/game/shift.ts ----------------------------------------
+  /** What the round that has just ended did to the shift, and how long the note about it still stays (ms). */
+  let between: { over: boolean; wait: number } | null = null;
+  const storage = defaultStorage();
+  const startShift = (seed: number, target = 0) => {
+    if (exporting) return;
+    if (sim.physics === 1) {
+      location.hash = shiftToHash(seed, target);
+      location.reload();
+      return;
+    }
+    challenge = null;
+    waiting = false;
+    document.body.classList.remove('is-start');
+    aim.enabled = true;
+    shift = newShift(seed);
+    shiftTarget = target;
+    between = null;
+    if (target > 0) banner('ticket', 'Challenge', `Stop more than ${target}.`);
+    else $('challenge').hidden = true;
+    $('begin').blur();
+    start(FREE_PLAY);
+  };
+  const toast = (text: string) => {
+    $('toast').textContent = text;
+    $('toast').hidden = false;
+  };
+  const endShiftRound = () => {
+    shownResult = true;
+    aim.enabled = false;
+    aim.cancel();
+    sfx.setSlides({ drag: 0, ice: 0, banana: 0, scrape: 0, vacuum: 0 });
+    sfx.setMotors(0);
+    const robots = sim.robotCount;
+    let down = 0;
+    for (let i = 0; i < robots; i++) if (sim.robot(i).fallen) down++;
+    const r = settle(shift!, { robots, down, spent: round.impulse, used: round.used });
+    shift = r.state;
+    const lost = r.passed === 1 ? 'One got through.' : `${r.passed} got through.`;
+    const back = r.back ? ` ${tenth(r.back)}\u00a0N·s\u00a0back.` : '';
+    toast(r.passed === 0 ? `${down > 1 ? 'All down.' : round.used === 1 ? 'Down in one.' : 'Down.'}${back}` : `${lost}${down ? back : ''}${r.over ? '' : ` ${shift.passes} more may.`}`);
+    renderPips();
+    $('hud-kind').textContent = `${shift.stopped} stopped`;
+    between = { over: r.over, wait: 1500 };
+  };
+  const afterShiftRound = () => {
+    const { over } = between!;
+    between = null;
+    if (over) showShiftResult();
+    else if (offerDue(shift!)) showOffers();
+    else nextShiftRound();
+  };
+  const nextShiftRound = () => {
+    aim.enabled = true;
+    start(FREE_PLAY);
+  };
+  const CHANGE_ICON: Record<string, ItemId> = { floor: 'crate', throws: 'ball', push: 'push', wax: 'ice' };
+  const showOffers = () => {
+    $('toast').hidden = true;
+    $('pick-list').replaceChildren(
+      ...offers(shift!).map((c) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.dataset.change = c.id;
+        const pic = c.id.startsWith('tool:') ? (c.id.slice(5) as ItemId) : CHANGE_ICON[c.id];
+        b.append(
+          pic ? icon(ITEM_ICON[pic], 26) : document.createElement('span'),
+          Object.assign(document.createElement('span'), { className: 't', textContent: c.title }),
+          Object.assign(document.createElement('span'), { className: 'd', textContent: c.text }),
+        );
+        b.addEventListener('click', () => {
+          shift = takeChange(shift!, c.id);
+          nextShiftRound();
+          if (c.id.startsWith('tool:')) selectItem(c.id.slice(5) as ItemId);
+        });
+        return b;
+      }),
+    );
+    $('pick').hidden = false;
+    document.body.classList.add('is-pick');
+    layout();
+    $('pick-list').querySelector('button')!.focus({ preventScroll: true });
+  };
+  const showShiftResult = () => {
+    const s = shift!;
+    $('toast').hidden = true;
+    const before = readShiftBest(storage);
+    if (s.stopped > before) writeShiftBest(storage, s.stopped);
+    $('r-trial').textContent = 'Shift';
+    $('r-score').textContent = String(s.stopped);
+    $('r-unit').textContent = s.stopped === 1 ? 'robot' : 'robots';
+    for (const id of ['r-plate', 'r-chart', 'r-stars', 'next', 'video-btn', 'share-progress']) $(id).hidden = true;
+    lastLine = shiftTarget > 0 ? (s.stopped > shiftTarget ? 'More than the challenge asked for.' : s.stopped === shiftTarget ? 'A tie.' : `The mark is ${shiftTarget}.`) : s.stopped === 0 ? 'They walked straight through.' : 'The shift is over. They keep walking.';
+    $('r-line').textContent = lastLine;
+    $('r-rule').textContent = s.stopped > before ? 'Your best' : `Best ${before}`;
+    $('again').classList.remove('quiet', 'wide');
+    $('challenge-btn').classList.remove('wide');
+    $('result').hidden = false;
+    $('dock').hidden = true;
+    document.body.classList.add('is-result');
+    viewer.setLookAhead(false);
+    $('result').scrollTop = 0;
+    layout();
+    setTimeout(layout, 480);
+    $('announce').textContent = `Shift over. ${s.stopped} stopped. ${lastLine}`;
+    $('again').focus({ preventScroll: true });
+  };
 
   /** Leave the start screen. The button gives a fresh round; a drag on the robot just plays on. */
   const begin = (fresh: boolean) => {
@@ -475,11 +623,20 @@ async function main() {
     else layout();
   };
   $('begin').addEventListener('click', () => begin(true));
+  $('begin-shift').addEventListener('click', () => startShift(randomSeed()));
   viewer.renderer.domElement.addEventListener('pointerdown', () => begin(false), true);
 
   /** Move to another level (or free play): the challenge context ends, the progress stays. */
   const go = (lv: Level) => {
     if (exporting) return;
+    if (sim.physics === 1) {
+      // leave the old physics with the old link: the page starts again on the chosen level
+      location.hash = levelToHash(lv.id);
+      location.reload();
+      return;
+    }
+    shift = null;
+    between = null;
     challenge = null;
     $('challenge').hidden = true;
     waiting = false;
@@ -495,9 +652,18 @@ async function main() {
   const openLevels = (from: HTMLElement) => {
     if (levelsPanel.open || aboutPanel.open) return;
     levelsOpener = from;
+    const bestShift = readShiftBest(storage);
+    $('lv-shift').querySelector('.bv')!.textContent = bestShift ? `Best ${bestShift}` : '';
+    for (const [id, seed] of [['lv-shift', null], ['lv-daily', dailySeed(new Date())]] as const) {
+      $(id).onclick = () => {
+        picked = true;
+        levelsPanel.close();
+        startShift(seed ?? randomSeed());
+      };
+    }
     renderLevelSelect({
       store,
-      current: current.id,
+      current: shift ? -1 : current.id,
       onPick: (lv) => {
         picked = true;
         levelsPanel.close();
@@ -555,7 +721,11 @@ async function main() {
       })),
       fellTo: fell ? (Math.abs(tiltX) >= Math.abs(tiltY) ? (tiltX > 0 ? 'front' : 'back') : tiltY > 0 ? 'left' : 'right') : undefined,
       maxActions: round.maxActions,
+      robots: sim.robotCount,
+      down: Array.from({ length: sim.robotCount }, (_, i) => sim.robot(i)).filter((r) => r.fallen).length,
     };
+    $('r-unit').textContent = 'N·s';
+    $('r-plate').hidden = false;
     lastLine = resultLine(summary, new Rng(round.seed ^ (trial * 2654435761)));
     lastRecord = recordOf(round, sim);
     videoReady = null;
@@ -571,7 +741,7 @@ async function main() {
     plate.setAttribute('aria-label', `A steel plate lit from one corner by ${round.impulse.toFixed(1)} of ${config.fullScale} N·s`);
     $('r-score').textContent = round.impulse.toFixed(1);
     // Free play: best of the fell rounds this session (sessionStorage only). A level: the best of the level, from the progress store.
-    const counted = isLevel && store.isUnlocked(lv); // a level reached by a challenge link while it is still locked is practice only
+    const counted = isLevel && sim.physics === 2 && store.isUnlocked(lv); // a level reached by a challenge link while it is still locked is practice only
     const rec: ResultSummary | null = counted ? store.recordResult(lv, round.status, round.impulse, round.used) : null;
     const stars = isLevel ? (rec ? rec.stars : starsFor(lv, round.status, tenth(round.impulse), round.used)) : 0;
     let best: number | null;
@@ -606,10 +776,10 @@ async function main() {
     if (best !== null && !(fell && isBest)) facts.push(`Best ${best.toFixed(1)} N·s`);
     if (isLevel) {
       // these two matter more than a best score: they go first
-      if (!counted) facts.unshift(`Level ${lv.id} is still locked, so this is practice.`);
+      if (!counted) facts.unshift(sim.physics === 1 ? 'An older link. No stars here.' : `Level ${lv.id} is still locked, so this is practice.`);
       else if (rec?.newlyUnlocked.length) facts.unshift(`Level ${rec.newlyUnlocked[0]} is open.`);
       else if (fell && stars > 0 && nextLv && !store.isUnlocked(nextLv)) facts.push(`Level ${nextLv.id}: ${lockReason(store, nextLv).replace(/^E/, 'e')}.`);
-      else if (fell && stars > 0 && !nextLv && store.completed() === LEVELS.length) facts.push('That was the last level. It fell in all twelve.');
+      else if (fell && stars > 0 && !nextLv && store.completed() === LEVELS.length) facts.push('That was the last level. It fell in all of them.');
     }
     const said = facts.filter(Boolean);
     const ruleText = said.map((f) => (/[.]$/.test(f) ? f : `${f}.`)).join(' '); // everything, for the announcement
@@ -676,14 +846,14 @@ async function main() {
   };
 
   $('challenge-btn').addEventListener('click', async () => {
-    if (!round.finished || !lastRecord) return;
+    if (!round.finished || (!lastRecord && !shift)) return;
     const rec = lastRecord;
-    const url = `${location.origin}${location.pathname}${challengeToHash({ v: rec.v, level: rec.level, seed: rec.seed, inputs: [...rec.inputs] })}`;
+    const url = `${location.origin}${location.pathname}${shift ? shiftToHash(shift.seed, shift.stopped) : challengeToHash({ v: rec!.v, level: rec!.level, seed: rec!.seed, inputs: [...rec!.inputs] })}`;
     const status = $('share-status');
     const box = $<HTMLInputElement>('share-link');
     try {
       if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-        await navigator.share({ title: config.title, text: rec.result === 'fell' ? `Mine fell at ${rec.score.toFixed(1)} N·s. Try with less.` : 'Mine is still standing. Try yours.', url });
+        await navigator.share({ title: config.title, text: shift ? `I stopped ${shift.stopped}. Same robots, your turn.` : rec!.result === 'fell' ? `Mine fell at ${rec!.score.toFixed(1)} N·s. Try with less.` : 'Mine is still standing. Try yours.', url });
         status.textContent = 'Challenge shared.';
         return;
       }
@@ -751,6 +921,10 @@ async function main() {
   };
   const again = () => {
     if (exporting) return;
+    if (shift) {
+      startShift(shiftTarget > 0 ? shift.seed : randomSeed(), shiftTarget);
+      return;
+    }
     aim.enabled = true;
     start();
   };
@@ -763,9 +937,9 @@ async function main() {
     // typing in the share-link field, or reading the About panel, is not game input
     if ((e.target as HTMLElement | null)?.tagName === 'INPUT' || aboutPanel.open || levelsPanel.open) return;
     // any game key on the start screen starts the game (Enter on the button does it by itself)
-    if (waiting && !e.ctrlKey && !e.metaKey && !e.altKey && (/^[1-9]$/.test(e.key) || e.key.startsWith('Arrow'))) begin(true);
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && e.key >= '1' && e.key <= '9') {
-      const id = ITEM_ORDER[Number(e.key) - 1];
+    if (waiting && !e.ctrlKey && !e.metaKey && !e.altKey && (ITEM_KEYS.includes(e.key) || e.key.startsWith('Arrow'))) begin(true);
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && ITEM_KEYS.includes(e.key)) {
+      const id = ITEM_ORDER[ITEM_KEYS.indexOf(e.key)];
       if (id && round.canUse(id) && !shownResult) selectItem(id);
       return;
     }
@@ -787,7 +961,8 @@ async function main() {
       }
       if (kb.touched && (e.key === 'f' || e.key === 'F' || ((e.key === 'Enter' || e.key === ' ') && !onButton))) {
         e.preventDefault();
-        const id = sim.model.body('robot/torso_link').id;
+        const up = Array.from({ length: sim.robotCount }, (_, i) => sim.robot(i));
+        const id = sim.model.body(`${(up.find((x) => !x.fallen) ?? up[0]!).prefix}torso_link`).id;
         const torso = [sim.data.xpos[3 * id]!, sim.data.xpos[3 * id + 1]!, sim.data.xpos[3 * id + 2]!] as const;
         if (round.schedule(keyboardIntervention(item, kb.angle, kb.level, torso))) {
           aim.clearKeyboard();
@@ -838,6 +1013,17 @@ async function main() {
       if (at.y > b.top - 24 && x + wide > b.left) forceTag.hidden = true;
     }
   };
+  const impulseEl = $('impulse');
+  const lineEl = $('hud-line');
+  const setText = (el: HTMLElement, text: string) => {
+    if (el.textContent !== text) el.textContent = text;
+  };
+  /** Where the foremost robot that still stands is, metres along the walk. */
+  const front = () => {
+    let x = -Infinity;
+    for (let i = 0; i < sim.robotCount; i++) if (!sim.robot(i).fallen) x = Math.max(x, sim.data.xpos[3 * sim.robot(i).pelvis]!);
+    return Number.isFinite(x) ? x : 0;
+  };
   const frame = async (now: number) => {
     requestAnimationFrame(frame);
     if (aboutPanel.open || levelsPanel.open) {
@@ -847,7 +1033,13 @@ async function main() {
       lastFrame = now;
       return;
     }
-    acc = Math.min(acc + ((now - last) / 1000) * speed, 0.25);
+    const falling = round.fallTick !== null && round.tick < round.fallTick + SLOW.fallTicks;
+    const pace = waiting ? 1 : falling ? SLOW.fall : aim.active && !round.finished ? SLOW.aim : 1;
+    acc = Math.min(acc + ((now - last) / 1000) * speed * pace, 0.25);
+    if (between) {
+      between.wait -= (now - last) * speed;
+      if (between.wait <= 0) afterShiftRound();
+    }
     last = now;
     if (!busy) {
       busy = true;
@@ -883,7 +1075,7 @@ async function main() {
       busy = false;
     }
     if (round.finished) acc = 0;
-    if (round.finished && shownResult && round.status === 'fell' && history.length > 2 && !reduceMotion.matches) {
+    if (round.finished && shownResult && (!shift || !$('result').hidden) && round.status === 'fell' && history.length > 2 && !reduceMotion.matches) {
       // Slow-motion loop of the fall behind the result panel. It never cuts: the recording is first wound back
       // from where the round ended (a quick rewind), then plays slowly, holds on the end and winds back again.
       const [a, b] = replayRange();
@@ -917,11 +1109,13 @@ async function main() {
       viewer.draw(Math.min(pos - i, 0.999));
     } else viewer.draw(round.finished ? 1 : acc / dt);
     lastFrame = now;
-    $('impulse').textContent = round.impulse.toFixed(1);
+    setText(impulseEl, (shift ? (shownResult ? shift.left : Math.max(0, round.left)) : round.impulse).toFixed(1));
+    if (shift && !shownResult && round.fallTick === null) setText(lineEl, `${Math.max(0, shift.line - front()).toFixed(1)} m to the line`);
     showForceTag(drawn);
     syncBar();
     if (round.finished && !shownResult) {
       if (waiting) start(); // nobody has started yet: it simply walks on
+      else if (shift) endShiftRound();
       else showResult();
     }
   };
@@ -949,6 +1143,8 @@ async function main() {
     return firstOpen();
   };
   start(opening());
+  const askedShift = shiftFromHash(location.hash);
+  if (askedShift) startShift(askedShift.seed, askedShift.stopped);
   requestAnimationFrame(frame);
 
   // Test hook for Playwright: only with ?hook. Not used by the game itself.
@@ -977,6 +1173,7 @@ async function main() {
         return out;
       },
       item: () => item,
+      shift: () => shift,
       store,
       level: () => current.id,
       /** Web Audio state and the music, for the visibility test. */

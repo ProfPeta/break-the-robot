@@ -355,11 +355,11 @@ export class Sim {
     return this.active;
   }
 
-  /** One robot of the round: its name prefix, pelvis body, and how upright it is (1 = upright). */
-  robot(i: number): { prefix: string; pelvis: number; uprightness: number; fallen: boolean } {
+  /** One robot of the round: its name prefix, pelvis body, where its velocity stands in `qvel`, and how upright it is (1 = upright). */
+  robot(i: number): { prefix: string; pelvis: number; velocity: number; uprightness: number; fallen: boolean } {
     const r = this.robots[i]!;
     const up = this.data.xmat[r.pelvis * 9 + 8]!;
-    return { prefix: r.prefix, pelvis: r.pelvis, uprightness: up, fallen: up < COS_FALL || r.down >= 0 };
+    return { prefix: r.prefix, pelvis: r.pelvis, velocity: r.v0, uprightness: up, fallen: up < COS_FALL || r.down >= 0 };
   }
 
   /** Mean joint speed of the robots that still balance, rad/s (what the motors sound like). */

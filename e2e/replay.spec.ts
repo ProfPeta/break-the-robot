@@ -27,7 +27,7 @@ const staleParts = (): string[] => {
   const now: Record<string, string> = {
     model: fnv(file('public/model/g1_sim.xml')),
     policy: fnv(file('public/model/policy.onnx')),
-    code: fnv(file('src/sim/sim.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts', 'src/game/record.ts')),
+    code: fnv(file('src/sim/sim.ts', 'src/sim/world.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts', 'src/game/record.ts')),
     config: fnv(new TextEncoder().encode(JSON.stringify({ sim: c.sim, round: c.round, push: c.push, items: c.items, version: c.version }))),
     levels: fnv(new TextEncoder().encode(JSON.stringify(levelPhysics()))),
   };

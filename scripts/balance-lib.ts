@@ -23,7 +23,7 @@ export async function advanceTo(sim: Sim, seed: number, tick: number): Promise<S
   return sim.snapshot();
 }
 
-export interface Outcome { fell: boolean; fellAt: number | null; minUp: number }
+export interface Outcome { fell: boolean; fellAt: number | null; minUp: number; down: number }
 
 /** From a snapshot: apply the intervention, run `ticks` control steps, report whether the robot fell. */
 export async function trial(sim: Sim, snap: SimSnapshot, iv: NewIntervention | null, ticks = 200): Promise<Outcome> {
@@ -34,9 +34,11 @@ export async function trial(sim: Sim, snap: SimSnapshot, iv: NewIntervention | n
     await sim.step();
     const s = sim.getState();
     minUp = Math.min(minUp, s.uprightness);
-    if (s.fallen) return { fell: true, fellAt: i + 1, minUp };
+    if (s.fallen) return { fell: true, fellAt: i + 1, minUp, down: 1 };
   }
-  return { fell: false, fellAt: null, minUp };
+  let down = 0;
+  for (let i = 0; i < sim.robotCount; i++) if (sim.robot(i).fallen) down += 1 / sim.robotCount;
+  return { fell: false, fellAt: null, minUp, down };
 }
 
 const TAU = 6.283185307179586;

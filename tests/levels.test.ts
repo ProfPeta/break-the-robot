@@ -7,14 +7,14 @@ import {
 import { SCENARIO_LIMITS } from '../src/sim/sim';
 
 describe('level table', () => {
-  it('has 12 levels in 4 chapters of 3, numbered 1..12 in order', () => {
-    expect(LEVELS.map((l) => l.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-    expect(CHAPTERS.map((c) => c.id)).toEqual([1, 2, 3, 4]);
+  it('has 24 levels in 8 chapters of 3, numbered 1..24 in order', () => {
+    expect(LEVELS.map((l) => l.id)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+    expect(CHAPTERS.map((c) => c.id)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     for (const c of CHAPTERS) {
       expect(c.levels).toHaveLength(3);
       for (const id of c.levels) expect(levelById(id)!.chapter).toBe(c.id);
     }
-    expect(LEVELS.map((l) => l.chapter)).toEqual([1, 1, 1, 2, 2, 2, 3, 3, 3, 4, 4, 4]);
+    expect(LEVELS.map((l) => l.chapter)).toEqual(Array.from({ length: 24 }, (_, i) => Math.floor(i / 3) + 1));
   });
 
   it('every level is well formed', () => {
@@ -95,7 +95,8 @@ describe('level table', () => {
     expect(r.maxActions).toBe(config.round.interventions);
     expect(r.seconds).toBe(config.round.seconds);
     expect(r.scenario).toEqual({ command: config.sim.command, friction: 1 });
-    expect(FREE_PLAY.items).toEqual(ALL_ITEMS);
+    expect(FREE_PLAY.items).toEqual(ITEM_ORDER);
+    expect(ITEM_ORDER.slice(0, 9)).toEqual(ALL_ITEMS); // links of version 0.2.0 count on these nine, in this order
   });
 
   it('rulesOf and scenarioOf copy the level (a level cannot be changed through them)', () => {
@@ -109,13 +110,14 @@ describe('level table', () => {
   it('levelById is total', () => {
     expect(levelById(0)).toBe(FREE_PLAY);
     expect(levelById(7)).toBe(LEVELS[6]);
-    for (const bad of [-1, 13, 99, 1.5, NaN, Infinity, '3', null, undefined, {}, [], true]) expect(levelById(bad)).toBeNull();
+    for (const bad of [-1, 25, 99, 1.5, NaN, Infinity, '3', null, undefined, {}, [], true]) expect(levelById(bad)).toBeNull();
   });
 
-  it('levelPhysics lists the physical knobs of all 12 levels (the replay fixture is fingerprinted with it)', () => {
+  it('levelPhysics lists the physical knobs of all 24 levels (the replay fixture is fingerprinted with it)', () => {
     const p = levelPhysics() as unknown[][];
-    expect(p).toHaveLength(12);
-    for (const row of p) expect(row).toHaveLength(7);
+    expect(p).toHaveLength(24);
+    for (const row of p.slice(0, 12)) expect(row).toHaveLength(7);
+    expect(p[23]!.slice(7)).toEqual([3, 0, 1.3]); // robots, spacing (0 = the usual one), mass
     expect(p[0]).toEqual([1, LEVELS[0]!.seed, [...LEVELS[0]!.command], LEVELS[0]!.friction, [...LEVELS[0]!.items], LEVELS[0]!.maxActions, LEVELS[0]!.seconds]);
   });
 });
@@ -152,7 +154,7 @@ describe('level deep links', () => {
     for (const l of [FREE_PLAY, ...LEVELS]) expect(levelFromHash(levelToHash(l.id))).toBe(l);
     expect(levelFromHash('#l=7')).toBe(LEVELS[6]);
     expect(levelFromHash('x=1&l=12')).toBe(LEVELS[11]);
-    for (const bad of ['', '#', '#l=', '#l=13', '#l=-1', '#l=1.5', '#l=007x', '#l=abc', '#c=abc', null, undefined, 5, {}, '#l=' + '9'.repeat(5000)]) {
+    for (const bad of ['', '#', '#l=', '#l=25', '#l=-1', '#l=1.5', '#l=007x', '#l=abc', '#c=abc', null, undefined, 5, {}, '#l=' + '9'.repeat(5000)]) {
       expect(levelFromHash(bad)).toBeNull();
     }
   });
@@ -167,7 +169,8 @@ describe('levelFacts', () => {
         expect(x).not.toMatch(/!/);
         expect(x.length).toBeLessThanOrEqual(40);
       }
-      expect(f[0]).toMatch(/^\d (try|tries)$/);
+      expect(f[l.robots ? 1 : 0]).toMatch(/^\d (try|tries)$/);
+      if (l.robots) expect(f[0]).toMatch(/^(Two|Three) robots$/);
       expect(f).toContain(`${l.seconds} s`);
     }
     expect(levelFacts(levelById(3)!)).toEqual(['3 tries', 'Wind gust only', '20 s']);

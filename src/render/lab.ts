@@ -1,4 +1,5 @@
 /** The hall around the robot: a polished concrete floor, a concrete wall with columns, studio light, contact shadows, wind. Purely visual. */
+import { ROBOT_PREFIX } from '../sim/world';
 import * as THREE from 'three';
 import { config } from '../config';
 import { FORCE_GLSL, type ForceUniforms } from './forceShader';
@@ -225,7 +226,7 @@ export interface BlobSpec { radius: number; strength: number; lift: number; fade
 export interface NamedBlob extends BlobSpec { name: string; fallback?: boolean }
 
 /** The robot's bodies that get a contact blob. The feet, knees and pelvis ground the robot under the sun's shadow; the rest only matter without it. */
-export const CONTACT_BODIES: readonly NamedBlob[] = [
+const ROBOT_BLOBS: readonly NamedBlob[] = [
   { name: 'robot/left_ankle_roll_link', radius: 0.17, strength: 0.62, lift: 0.03, fade: 0.5 },
   { name: 'robot/right_ankle_roll_link', radius: 0.17, strength: 0.62, lift: 0.03, fade: 0.5 },
   { name: 'robot/left_knee_link', radius: 0.12, strength: 0.26, lift: 0.04, fade: 0.5 },
@@ -237,6 +238,7 @@ export const CONTACT_BODIES: readonly NamedBlob[] = [
   { name: 'robot/left_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04, fade: 0.5, fallback: true },
   { name: 'robot/right_wrist_yaw_link', radius: 0.1, strength: 0.28, lift: 0.04, fade: 0.5, fallback: true },
 ];
+export const CONTACT_BODIES: readonly NamedBlob[] = ROBOT_PREFIX.flatMap((p) => ROBOT_BLOBS.map((b) => ({ ...b, name: b.name.replace('robot/', p) })));
 
 /**
  * Blob of each item kind: a small contact darkening where it rests (the sun's shadow of a low item hides under it). Without

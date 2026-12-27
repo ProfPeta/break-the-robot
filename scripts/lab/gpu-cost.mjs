@@ -14,5 +14,5 @@ console.log(JSON.stringify(await p.evaluate(async()=>{
  const dm=v.drawMirror;v.drawMirror=()=>{};o.noMirrorPass=t();v.drawMirror=dm;
  const vis=v.bodies.map(x=>x.visible);const d=v.draw.bind(v);
  const rb=v.robots.splice(0);rb.forEach(q=>[...q.full,q.coarse].forEach(m=>m.visible=false));o.noRobot=t();v.robots.push(...rb);
- r.setPixelRatio(1);v.resize();o.dpr1=t();
+ v.setQuality({tier:0,scale:0.5});o.half=t();v.setQuality({tier:1,scale:0.8});o.step2=t();v.setQuality({tier:2,scale:0.55});o.last=t();
  return o;}),null,1));await b.close();

@@ -1,11 +1,13 @@
 /**
  * Generates tests/fixtures/replay_rounds.json: 50 rounds played LIVE through the real Round rules (free play and
- * all 12 levels, random seeds in free play, 0-3 random interventions of all nine kinds within each level's item set
+ * all 24 levels, random seeds in free play, 0-3 random interventions of all fourteen kinds within each level's item set
  * and action limit, a mix of wins and losses), each with its RoundRecord
  * and a hash checkpoint every 10 control steps. The vitest suite and e2e/replay.spec.ts (Chromium, Firefox,
  * WebKit) replay them and compare the hashes.
  *
  *   npx vite-node scripts/make-replay-fixture.ts
+ *
+ * tests/fixtures/replay_legacy.json was made by version 0.2.0. It proves that old links still play the same: never write it again.
  *
  * The hash covers the whole physical state, so the fixture MUST be regenerated after any change to
  * public/model/g1_sim.xml, public/model/policy.onnx, src/sim/*, src/game/round.ts or the numbers in
@@ -50,7 +52,7 @@ export function fingerprint(cfg: unknown): Record<string, string> {
   return {
     model: fnv(file('public/model/g1_sim.xml')),
     policy: fnv(file('public/model/policy.onnx')),
-    code: fnv(file('src/sim/sim.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts', 'src/game/record.ts')),
+    code: fnv(file('src/sim/sim.ts', 'src/sim/world.ts', 'src/sim/phaseTable.ts', 'src/sim/rng.ts', 'src/game/round.ts', 'src/game/record.ts')),
     config: fnv(text({ sim: c.sim, round: c.round, push: c.push, items: c.items, version: c.version })),
     levels: fnv(text(levelPhysics())),
   };
@@ -71,7 +73,7 @@ export async function generateRounds(sim: Sim, n = ROUND_COUNT, fixtureSeed = FI
   const quota = Math.round((n * FALL_QUOTA) / ROUND_COUNT);
   let fells = 0;
   for (let k = 0; out.length < n; k++) {
-    // The first four rounds are free play with 0..3 interventions; after that the rounds cycle through level 0 and the 12 levels.
+    // The first four rounds are free play with 0..3 interventions; after that the rounds cycle through level 0 and the 24 levels.
     const level: Level = k < 4 ? FREE_PLAY : (k % (LEVELS.length + 1) === 0 ? FREE_PLAY : LEVELS[(k % (LEVELS.length + 1)) - 1]!);
     const rnd = Math.floor(rng.next() * 4294967296) >>> 0;
     const seed = level.id === 0 ? rnd : level.seed;

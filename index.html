@@ -43,7 +43,7 @@
   <body class="is-start">
     <main>
       <p id="help" class="sr-only">
-        A walking humanoid robot in a concrete hall. Make it fall with as little force as possible. Keys 1 to 9 choose what to use, the arrow keys
+        A walking humanoid robot in a concrete hall. Make it fall with as little force as possible. The number keys choose what to use, the arrow keys
         set its direction and strength, Enter applies it, Escape cancels a drag, R restarts the round.
       </p>
       <div id="app"></div>
@@ -52,24 +52,33 @@
         <div id="challenge" hidden role="status"></div>
         <div id="hud" role="group" aria-label="Round status" aria-live="off">
           <div id="hud-brief"><b><span id="hud-kind">Level</span><span id="trial"></span></b><span id="hud-text"></span><span id="hud-goal"></span></div>
-          <p class="used"><span id="impulse">0.0</span> <small>N·s</small></p>
+          <p class="used"><span id="impulse">0.0</span> <small id="hud-unit">N·s</small></p>
           <div id="pips" role="img" aria-label="3 interventions left"></div>
+          <p id="hud-line" hidden></p>
         </div>
       </div>
       <section id="start" aria-labelledby="title">
         <h1 id="title">Break the Robot</h1>
         <p id="tagline"></p>
-        <button id="begin" type="button">Start</button>
+        <div class="go">
+          <button id="begin" type="button">Start</button>
+          <button id="begin-shift" type="button">Shift</button>
+        </div>
       </section>
       <div id="dock">
         <div id="kb" aria-live="polite" hidden></div>
         <div id="hint" aria-live="polite" hidden><span class="pict" aria-hidden="true"></span><span id="hint-text"></span></div>
-        <div id="items" role="group" aria-label="Choose what to use. Keys 1 to 9." aria-describedby="help"></div>
+        <div id="items" role="group" aria-label="Choose what to use." aria-describedby="help"></div>
       </div>
+      <section id="pick" hidden aria-labelledby="pick-title">
+        <h2 id="pick-title">Take one.</h2>
+        <div id="pick-list"></div>
+      </section>
+      <p id="toast" role="status" hidden></p>
       <section id="result" hidden aria-labelledby="r-trial">
         <h2 id="r-trial" class="sr-only">Level 1</h2>
         <div class="score">
-          <p class="fig"><b id="r-score">0.0</b><span class="unit">N·s</span></p>
+          <p class="fig"><b id="r-score">0.0</b><span class="unit" id="r-unit">N·s</span></p>
           <canvas id="r-plate" width="240" height="240" role="img"></canvas>
         </div>
         <p id="r-line"></p>
@@ -94,6 +103,10 @@
           <div class="head"><h2 id="levels-title">Levels</h2><button id="levels-close" type="button" class="x" aria-label="Close"></button></div>
           <p id="lv-summary"></p>
           <p id="lv-note" class="cap" hidden></p>
+          <div class="modes">
+            <button id="lv-shift" type="button" class="tile"><span class="t">Shift</span><span class="s">Robots keep coming. Stop them before the line.</span><span class="bv"></span></button>
+            <button id="lv-daily" type="button" class="tile"><span class="t">Shift of the day</span><span class="s">The same robots for everyone, until midnight UTC.</span></button>
+          </div>
           <div id="lv-chapters"></div>
           <button id="lv-free" type="button" class="tile"><span class="t">Free play</span><span class="s">No stars</span></button>
           <div id="sound" role="group" aria-label="Sound">
@@ -112,6 +125,7 @@
           <ul id="about-links" hidden></ul>
           <h3>How to play</h3>
           <p>Pick a thing. Drag, or tap the floor. Make it fall. Less force is better.</p>
+          <p>In a shift, robots walk to a line on the floor. A fall gives some force back. Three may pass.</p>
           <h3>Simulation</h3>
           <p>This is a simulation. It says nothing about the safety of any real robot.</p>
           <h3>Credits</h3>
